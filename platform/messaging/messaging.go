@@ -10,8 +10,9 @@ type Handler func(ctx context.Context, payload []byte) error
 // Publisher sends events.
 type Publisher interface {
 	// Publish hands payload to the bus. It does not wait for subscribers, so an
-	// error means only that the bus did not take the event.
-	Publish(ctx context.Context, topic string, payload []byte) error
+	// error means only that the bus did not take the event. The bus names the
+	// event by eventID when it reports on it.
+	Publish(ctx context.Context, topic, eventID string, payload []byte) error
 }
 
 // Subscriber receives events.

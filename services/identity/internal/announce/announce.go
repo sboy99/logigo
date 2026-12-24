@@ -37,9 +37,10 @@ func (a *Announcer) Registered(ctx context.Context, registered account.Account) 
 }
 
 func (a *Announcer) publishRegistered(ctx context.Context, registered account.Account) error {
+	eventID := uuid.NewV7()
 	payload, err := json.Marshal(events.UserRegistered{
 		Version:    events.UserRegisteredVersion,
-		EventID:    uuid.NewV7(),
+		EventID:    eventID,
 		UserID:     registered.ID,
 		Email:      registered.Email,
 		OccurredAt: time.Now().UTC(),
@@ -47,5 +48,5 @@ func (a *Announcer) publishRegistered(ctx context.Context, registered account.Ac
 	if err != nil {
 		return fmt.Errorf("encode: %w", err)
 	}
-	return a.publisher.Publish(ctx, events.UserRegisteredTopic, payload)
+	return a.publisher.Publish(ctx, events.UserRegisteredTopic, eventID.String(), payload)
 }

@@ -250,7 +250,7 @@ func TestClosingTheBusAlsoDeliversWhatHandlersPublish(t *testing.T) {
 	}
 	s.onRegistered(t, func() {
 		<-release
-		if err := s.bus.Publish(context.Background(), followUp, nil); err != nil {
+		if err := s.bus.Publish(context.Background(), followUp, "follow-up-1", nil); err != nil {
 			t.Errorf("publish: %v", err)
 		}
 	})
@@ -265,5 +265,29 @@ func TestClosingTheBusAlsoDeliversWhatHandlersPublish(t *testing.T) {
 
 	if len(followed) != 1 {
 		t.Error("the follow-up event was not delivered before Close returned")
+	}
+}
+
+func TestGivingUpOnTheDrainLogsTheAbandonedEvents(t *testing.T) {
+	s := newService(t)
+	payloads := s.subscribe(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	s.onRegistered(t, func() { <-release })
+	s.register(t, "ada@example.com", testPassword)
+	var event events.UserRegistered
+	if err := json.Unmarshal(receive(t, payloads), &event); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+
+	expired, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.bus.Close(expired); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Close returned %v, want %v", err, context.Canceled)
+	}
+
+	want := `"topic":"user.registered","event_id":"` + event.EventID.String() + `"`
+	if logs := s.logs.String(); !strings.Contains(logs, want) {
+		t.Errorf("log = %s, want %s", logs, want)
 	}
 }

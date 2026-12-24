@@ -22,9 +22,15 @@ type Bus struct {
 
 	mu       sync.Mutex
 	handlers map[string][]messaging.Handler
-	pending  int // deliveries that have not finished
+	pending  map[*delivery]struct{} // deliveries that have not finished
 	closing  bool
 	drained  chan struct{} // closed once closing and nothing is pending
+}
+
+// delivery is one event on its way to one subscriber.
+type delivery struct {
+	topic   string
+	eventID string
 }
 
 var (
@@ -37,6 +43,7 @@ func New(logger *slog.Logger) *Bus {
 	return &Bus{
 		logger:   logger,
 		handlers: map[string][]messaging.Handler{},
+		pending:  map[*delivery]struct{}{},
 		drained:  make(chan struct{}),
 	}
 }
@@ -52,28 +59,30 @@ func (b *Bus) Subscribe(topic string, handler messaging.Handler) error {
 // Publish starts a delivery of payload to each of the topic's subscribers, each
 // on a goroutine of its own, and returns without waiting for them. The handlers
 // get ctx's values but not its cancellation.
-func (b *Bus) Publish(ctx context.Context, topic string, payload []byte) error {
+func (b *Bus) Publish(ctx context.Context, topic, eventID string, payload []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	// While deliveries are pending a handler may still publish what follows from
 	// its event.
-	if b.closing && b.pending == 0 {
+	if b.closing && len(b.pending) == 0 {
 		return ErrClosed
 	}
 	for _, handler := range b.handlers[topic] {
-		b.pending++
-		go b.deliver(context.WithoutCancel(ctx), topic, handler, slices.Clone(payload))
+		started := &delivery{topic: topic, eventID: eventID}
+		b.pending[started] = struct{}{}
+		go b.deliver(context.WithoutCancel(ctx), started, handler, slices.Clone(payload))
 	}
 	return nil
 }
 
 // Close waits for the pending deliveries to finish, after which Publish returns
-// ErrClosed. It gives up when ctx is done, leaving those deliveries running.
+// ErrClosed. It gives up when ctx is done, logging each delivery it abandons and
+// leaving it running.
 func (b *Bus) Close(ctx context.Context) error {
 	b.mu.Lock()
 	if !b.closing {
 		b.closing = true
-		if b.pending == 0 {
+		if len(b.pending) == 0 {
 			close(b.drained)
 		}
 	}
@@ -83,30 +92,44 @@ func (b *Bus) Close(ctx context.Context) error {
 	case <-b.drained:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("wait for event deliveries: %w", ctx.Err())
 	}
+	if b.logAbandoned(ctx) == 0 {
+		return nil // the last delivery finished as ctx ran out
+	}
+	return fmt.Errorf("wait for event deliveries: %w", ctx.Err())
+}
+
+// logAbandoned logs the deliveries still pending and returns how many there are.
+func (b *Bus) logAbandoned(ctx context.Context) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for abandoned := range b.pending {
+		b.logger.ErrorContext(ctx, "event delivery abandoned",
+			"topic", abandoned.topic, "event_id", abandoned.eventID)
+	}
+	return len(b.pending)
 }
 
 // deliver runs one handler. Whatever goes wrong in it is logged and goes no
 // further.
-func (b *Bus) deliver(ctx context.Context, topic string, handler messaging.Handler, payload []byte) {
-	defer b.finish()
+func (b *Bus) deliver(ctx context.Context, d *delivery, handler messaging.Handler, payload []byte) {
+	defer b.finish(d)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			b.logger.ErrorContext(ctx, "event handler panicked",
-				"topic", topic, "panic", recovered, "stack", string(debug.Stack()))
+				"topic", d.topic, "event_id", d.eventID, "panic", recovered, "stack", string(debug.Stack()))
 		}
 	}()
 	if err := handler(ctx, payload); err != nil {
-		b.logger.ErrorContext(ctx, "event handler failed", "topic", topic, "error", err)
+		b.logger.ErrorContext(ctx, "event handler failed", "topic", d.topic, "event_id", d.eventID, "error", err)
 	}
 }
 
-func (b *Bus) finish() {
+func (b *Bus) finish(finished *delivery) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.pending--
-	if b.closing && b.pending == 0 {
+	delete(b.pending, finished)
+	if b.closing && len(b.pending) == 0 {
 		close(b.drained)
 	}
 }
