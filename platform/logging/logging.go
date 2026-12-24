@@ -8,7 +8,7 @@ import (
 
 // New returns a logger that writes JSON to w and tags every record with the
 // service name.
-func New(w io.Writer, service string, level slog.Level) *slog.Logger {
+func New(w io.Writer, service string, level slog.Leveler) *slog.Logger {
 	handler := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
 	return slog.New(handler).With("service", service)
 }
