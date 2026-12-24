@@ -89,35 +89,48 @@ type service struct {
 	key ed25519.PrivateKey
 	// published collects the order.created events.
 	published *collector
+	// paid collects the order.paid events.
+	paid *collector
 }
 
 // newService builds Orders on a new database, with an empty address book, and
 // serves its routes.
-func newService(t *testing.T) service {
+func newService(t *testing.T, options ...membus.Option) service {
 	t.Helper()
 
 	book := &addressBook{saved: map[[2]uuid.UUID]orders.Address{}}
-	s := serve(t, book)
+	s := serve(t, book, options...)
 	s.addresses = book
 	return s
 }
 
 // serve builds Orders on a new database with the lookup and serves its routes
 // until the test ends.
-func serve(t *testing.T, lookup orders.AddressLookup) service {
+func serve(t *testing.T, lookup orders.AddressLookup, options ...membus.Option) service {
 	t.Helper()
 
-	db := newDatabase(t)
-	key := servicetest.NewKey(t)
+	return serveOn(t, newDatabase(t), servicetest.NewKey(t), lookup, options...)
+}
+
+// serveOn is serve on a database and with a key the test chooses.
+func serveOn(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey,
+	lookup orders.AddressLookup, options ...membus.Option) service {
+	t.Helper()
+
 	logger, logs := servicetest.NewLogger()
-	bus := membus.New(logger)
+	bus := membus.New(logger, options...)
 	published := &collector{}
 	if err := bus.Subscribe(events.OrderCreatedTopic, published.collect); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	paid := &collector{}
+	if err := bus.Subscribe(events.OrderPaidTopic, paid.collect); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
 	app, err := orders.New(t.Context(), orders.Deps{
 		DB:              db,
 		Publisher:       bus,
+		Subscriber:      bus,
 		Addresses:       lookup,
 		VerificationKey: key.Public().(ed25519.PublicKey),
 		Logger:          logger,
@@ -128,7 +141,7 @@ func serve(t *testing.T, lookup orders.AddressLookup) service {
 
 	url, _ := servicetest.Serve(t, logger, app.Routes)
 
-	return service{url: url, db: db, logs: logs, bus: bus, key: key, published: published}
+	return service{url: url, db: db, logs: logs, bus: bus, key: key, published: published, paid: paid}
 }
 
 type collector struct {
@@ -143,9 +156,8 @@ func (c *collector) collect(_ context.Context, payload []byte) error {
 	return nil
 }
 
-// created waits for the bus to finish its deliveries and returns every
-// order.created it carried. It closes the bus, so no booking may follow.
-func (s service) created(t *testing.T) []events.OrderCreated {
+// close waits for the bus to finish its deliveries and closes it.
+func (s service) close(t *testing.T) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), deliveryTimeout)
@@ -153,11 +165,43 @@ func (s service) created(t *testing.T) []events.OrderCreated {
 	if err := s.bus.Close(ctx); err != nil {
 		t.Fatalf("close the bus: %v", err)
 	}
-	s.published.mu.Lock()
-	defer s.published.mu.Unlock()
-	got := []events.OrderCreated{}
-	for _, payload := range slices.Clone(s.published.payloads) {
-		var event events.OrderCreated
+}
+
+// publish puts an event on the bus, as another service would.
+func (s service) publish(t *testing.T, topic, eventID string, payload []byte) {
+	t.Helper()
+
+	if err := s.bus.Publish(t.Context(), topic, eventID, payload); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+}
+
+// created waits for the bus to finish its deliveries and returns every
+// order.created it carried. It closes the bus, so no booking may follow.
+func (s service) created(t *testing.T) []events.OrderCreated {
+	t.Helper()
+
+	s.close(t)
+	return decoded[events.OrderCreated](t, s.published)
+}
+
+// paidOrders is created for order.paid.
+func (s service) paidOrders(t *testing.T) []events.OrderPaid {
+	t.Helper()
+
+	s.close(t)
+	return decoded[events.OrderPaid](t, s.paid)
+}
+
+// decoded returns the events the collector holds.
+func decoded[E any](t *testing.T, c *collector) []E {
+	t.Helper()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	got := []E{}
+	for _, payload := range slices.Clone(c.payloads) {
+		var event E
 		if err := json.Unmarshal(payload, &event); err != nil {
 			t.Fatalf("unmarshal %s: %v", payload, err)
 		}

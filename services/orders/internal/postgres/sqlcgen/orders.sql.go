@@ -12,6 +12,21 @@ import (
 	"uuid"
 )
 
+const addStatusChange = `-- name: AddStatusChange :exec
+INSERT INTO status_changes (order_id, event_type)
+VALUES ($1, $2)
+`
+
+type AddStatusChangeParams struct {
+	OrderID   uuid.UUID
+	EventType string
+}
+
+func (q *Queries) AddStatusChange(ctx context.Context, arg AddStatusChangeParams) error {
+	_, err := q.db.Exec(ctx, addStatusChange, arg.OrderID, arg.EventType)
+	return err
+}
+
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (
     id, customer_id, status,
@@ -118,6 +133,80 @@ type FindOrderByKeyParams struct {
 
 func (q *Queries) FindOrderByKey(ctx context.Context, arg FindOrderByKeyParams) (Order, error) {
 	row := q.db.QueryRow(ctx, findOrderByKey, arg.CustomerID, arg.IdempotencyKey)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.Status,
+		&i.PickupLine1,
+		&i.PickupLine2,
+		&i.PickupCity,
+		&i.PickupPostalCode,
+		&i.PickupCountryCode,
+		&i.DropoffLine1,
+		&i.DropoffLine2,
+		&i.DropoffCity,
+		&i.DropoffPostalCode,
+		&i.DropoffCountryCode,
+		&i.Amount,
+		&i.Currency,
+		&i.CreatedAt,
+		&i.IdempotencyKey,
+		&i.PickupAddressID,
+	)
+	return i, err
+}
+
+const hasStatusChange = `-- name: HasStatusChange :one
+SELECT EXISTS (
+    SELECT 1
+    FROM status_changes
+    WHERE order_id = $1 AND event_type = $2
+)
+`
+
+type HasStatusChangeParams struct {
+	OrderID   uuid.UUID
+	EventType string
+}
+
+func (q *Queries) HasStatusChange(ctx context.Context, arg HasStatusChangeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasStatusChange, arg.OrderID, arg.EventType)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const lockOrderStatus = `-- name: LockOrderStatus :one
+SELECT status
+FROM orders
+WHERE id = $1
+FOR UPDATE
+`
+
+// Locks the order until the transaction ends, so that events for it are applied
+// one after the other.
+func (q *Queries) LockOrderStatus(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockOrderStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
+const setOrderStatus = `-- name: SetOrderStatus :one
+UPDATE orders
+SET status = $2
+WHERE id = $1
+RETURNING id, customer_id, status, pickup_line1, pickup_line2, pickup_city, pickup_postal_code, pickup_country_code, dropoff_line1, dropoff_line2, dropoff_city, dropoff_postal_code, dropoff_country_code, amount, currency, created_at, idempotency_key, pickup_address_id
+`
+
+type SetOrderStatusParams struct {
+	ID     uuid.UUID
+	Status string
+}
+
+func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) (Order, error) {
+	row := q.db.QueryRow(ctx, setOrderStatus, arg.ID, arg.Status)
 	var i Order
 	err := row.Scan(
 		&i.ID,

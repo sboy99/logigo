@@ -107,3 +107,20 @@ func (s *Service) Find(ctx context.Context, customerID, orderID uuid.UUID) (Orde
 	}
 	return found, nil
 }
+
+// Apply moves the order on for an event, and announces an order that this has
+// paid for. An event already applied to the order changes nothing. It returns
+// ErrNotFound, or a *NotAllowedError for an event the order's status does not
+// allow.
+func (s *Service) Apply(ctx context.Context, orderID uuid.UUID, event Event) error {
+	moved, applied, err := s.repository.Apply(ctx, orderID, event, func(current Status) (Status, error) {
+		return current.after(event)
+	})
+	if err != nil {
+		return fmt.Errorf("apply %s to order %s: %w", event, orderID, err)
+	}
+	if applied && moved.Status == StatusPaid {
+		s.producer.Paid(ctx, moved)
+	}
+	return nil
+}

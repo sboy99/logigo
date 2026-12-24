@@ -67,6 +67,15 @@ type Repository interface {
 	// Find returns the customer's order with the id, or ErrNotFound, also when
 	// the id is another customer's.
 	Find(ctx context.Context, customerID, orderID uuid.UUID) (Order, error)
+	// Apply asks next for the status that follows the order's, and saves it
+	// together with a record that the event moved the order. Nothing else can
+	// change the order in between. It returns the order as saved.
+	//
+	// If the event is already recorded, it changes nothing and reports false. It
+	// returns ErrNotFound if there is no order with the id, and the error of
+	// next, which leaves the order unchanged.
+	Apply(ctx context.Context, orderID uuid.UUID, event Event,
+		next func(Status) (Status, error)) (moved Order, applied bool, err error)
 	// FindByKey returns the order the customer booked with the key, or
 	// ErrNotFound.
 	FindByKey(ctx context.Context, customerID uuid.UUID, key string) (Order, error)
@@ -77,4 +86,7 @@ type Producer interface {
 	// Created announces a saved order. It has nothing to report: the order
 	// stands whether or not anyone hears of it.
 	Created(ctx context.Context, order Order)
+	// Paid announces an order that is now paid for. It too has nothing to
+	// report.
+	Paid(ctx context.Context, order Order)
 }

@@ -4,6 +4,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,7 @@ const (
 
 // Repository implements order.Repository.
 type Repository struct {
+	db      *pgxpool.Pool
 	queries *sqlcgen.Queries
 }
 
@@ -29,7 +31,7 @@ var _ order.Repository = (*Repository)(nil)
 
 // NewRepository returns a Repository that queries db.
 func NewRepository(db *pgxpool.Pool) *Repository {
-	return &Repository{queries: sqlcgen.New(db)}
+	return &Repository{db: db, queries: sqlcgen.New(db)}
 }
 
 // Create saves a new order.
@@ -84,6 +86,57 @@ func found(row sqlcgen.Order, err error) (order.Order, error) {
 		return order.Order{}, err
 	}
 	return toOrder(row), nil
+}
+
+// Apply saves the status next chooses for the order and records the event, in
+// one transaction.
+func (r *Repository) Apply(ctx context.Context, orderID uuid.UUID, event order.Event,
+	next func(order.Status) (order.Status, error)) (moved order.Order, applied bool, err error) {
+	err = pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var err error
+		moved, applied, err = apply(ctx, r.queries.WithTx(tx), orderID, event, next)
+		return err
+	})
+	if err != nil {
+		return order.Order{}, false, err
+	}
+	return moved, applied, nil
+}
+
+// apply is Apply's work, done with queries that share a transaction.
+func apply(ctx context.Context, queries *sqlcgen.Queries, orderID uuid.UUID, event order.Event,
+	next func(order.Status) (order.Status, error)) (order.Order, bool, error) {
+	current, err := queries.LockOrderStatus(ctx, orderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return order.Order{}, false, order.ErrNotFound
+	}
+	if err != nil {
+		return order.Order{}, false, fmt.Errorf("lock the order: %w", err)
+	}
+	// Asked before next, which would refuse an order that has moved on.
+	recorded, err := queries.HasStatusChange(ctx,
+		sqlcgen.HasStatusChangeParams{OrderID: orderID, EventType: string(event)})
+	if err != nil {
+		return order.Order{}, false, fmt.Errorf("look for the change: %w", err)
+	}
+	if recorded {
+		return order.Order{}, false, nil
+	}
+	status, err := next(order.Status(current))
+	if err != nil {
+		return order.Order{}, false, err
+	}
+	row, err := queries.SetOrderStatus(ctx,
+		sqlcgen.SetOrderStatusParams{ID: orderID, Status: string(status)})
+	if err != nil {
+		return order.Order{}, false, fmt.Errorf("set the status: %w", err)
+	}
+	err = queries.AddStatusChange(ctx,
+		sqlcgen.AddStatusChangeParams{OrderID: orderID, EventType: string(event)})
+	if err != nil {
+		return order.Order{}, false, fmt.Errorf("record the change: %w", err)
+	}
+	return toOrder(row), true, nil
 }
 
 // toOrder turns a row into the Repository's terms.
