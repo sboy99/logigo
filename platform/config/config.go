@@ -7,20 +7,25 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"time"
 )
 
 const (
 	listenAddrVar = "LISTEN_ADDR"
 	logLevelVar   = "LOG_LEVEL"
 
-	defaultListenAddr = ":8080"
-	defaultLogLevel   = slog.LevelInfo
+	shutdownTimeoutVar = "SHUTDOWN_TIMEOUT"
+
+	defaultListenAddr      = ":8080"
+	defaultLogLevel        = slog.LevelInfo
+	defaultShutdownTimeout = 10 * time.Second
 )
 
 // Config holds the settings read once at startup.
 type Config struct {
-	ListenAddr string
-	LogLevel   slog.Level
+	ListenAddr      string
+	LogLevel        slog.Level
+	ShutdownTimeout time.Duration
 }
 
 // Load reads the settings, using a default for each variable that is not set.
@@ -35,7 +40,15 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("invalid %s: %w", logLevelVar, err)
 	}
-	return Config{ListenAddr: listenAddr, LogLevel: logLevel}, nil
+	shutdownTimeout, err := loadShutdownTimeout()
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid %s: %w", shutdownTimeoutVar, err)
+	}
+	return Config{
+		ListenAddr:      listenAddr,
+		LogLevel:        logLevel,
+		ShutdownTimeout: shutdownTimeout,
+	}, nil
 }
 
 func loadListenAddr() (string, error) {
@@ -63,4 +76,19 @@ func loadLogLevel() (slog.Level, error) {
 		return 0, err
 	}
 	return level, nil
+}
+
+func loadShutdownTimeout() (time.Duration, error) {
+	text, ok := os.LookupEnv(shutdownTimeoutVar)
+	if !ok {
+		return defaultShutdownTimeout, nil
+	}
+	timeout, err := time.ParseDuration(text)
+	if err != nil {
+		return 0, err
+	}
+	if timeout <= 0 {
+		return 0, fmt.Errorf("%q is not a positive duration", text)
+	}
+	return timeout, nil
 }
