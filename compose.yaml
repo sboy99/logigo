@@ -30,6 +30,8 @@ configs:
   # Postgres runs this only when it first sets up an empty data volume. On a
   # volume that already exists, create a database added here by hand:
   #   docker exec logigo-postgres sh -c 'createdb -U "$POSTGRES_USER" identity'
+  #   docker exec logigo-postgres sh -c 'createdb -U "$POSTGRES_USER" users'
   logigo-postgres-init:
     content: |
       CREATE DATABASE identity;
+      CREATE DATABASE users;
