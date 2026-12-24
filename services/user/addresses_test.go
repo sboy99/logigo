@@ -47,8 +47,8 @@ func (s service) newCustomers(t *testing.T, count int) []uuid.UUID {
 	return ids
 }
 
-// as calls path with a valid token of the user's.
-func (s service) as(t *testing.T, userID uuid.UUID, method, path, body string) response {
+// callAs calls path with a valid token of the user's.
+func (s service) callAs(t *testing.T, userID uuid.UUID, method, path, body string) response {
 	t.Helper()
 
 	return s.call(t, method, path, "Bearer "+token(t, s.key, userID, time.Hour), body)
@@ -81,18 +81,18 @@ func TestASavedAddressCanBeViewedAndListed(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
 
-	saved := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	saved := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 
 	want := address{ID: saved.ID, Label: "Home", Line1: "12 Park Street", Line2: "Flat 3",
 		City: "Kolkata", PostalCode: "700016", CountryCode: "IN"}
 	if _, err := uuid.Parse(saved.ID); err != nil || saved != want {
 		t.Fatalf("saved = %+v, want %+v with an id", saved, want)
 	}
-	viewed := readData[address](t, s.as(t, ada, http.MethodGet, "/addresses/"+saved.ID, ""), http.StatusOK)
+	viewed := readData[address](t, s.callAs(t, ada, http.MethodGet, "/addresses/"+saved.ID, ""), http.StatusOK)
 	if viewed != want {
 		t.Errorf("viewed = %+v, want %+v", viewed, want)
 	}
-	listed := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	listed := readData[[]address](t, s.callAs(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
 	if len(listed) != 1 || listed[0] != want {
 		t.Errorf("listed = %+v, want only %+v", listed, want)
 	}
@@ -102,7 +102,7 @@ func TestAddressesAreListedOldestFirst(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
 
-	empty := s.as(t, ada, http.MethodGet, "/addresses", "")
+	empty := s.callAs(t, ada, http.MethodGet, "/addresses", "")
 	if readData[[]address](t, empty, http.StatusOK); string(empty.Data) != "[]" {
 		t.Errorf("data = %s, want an empty list", empty.Data)
 	}
@@ -110,10 +110,10 @@ func TestAddressesAreListedOldestFirst(t *testing.T) {
 	var want []address
 	for _, label := range []string{"Home", "Work", "Parents"} {
 		body := `{"label":"` + label + `","line1":"1 Main Road","city":"Pune","postal_code":"411001","country_code":"IN"}`
-		want = append(want, readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated))
+		want = append(want, readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated))
 	}
 
-	got := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	got := readData[[]address](t, s.callAs(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
 	if !slices.Equal(got, want) {
 		t.Errorf("listed = %+v, want %+v", got, want)
 	}
@@ -141,7 +141,7 @@ func TestAnAddressIsSavedTrimmed(t *testing.T) {
 	body := `{"label":"  Home ","line1":"\t12 Park Street\n","line2":"   ","city":" Kolkata ",` +
 		`"postal_code":" 700016 ","country_code":" in "}`
 
-	saved := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated)
+	saved := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated)
 
 	want := address{ID: saved.ID, Label: "Home", Line1: "12 Park Street",
 		City: "Kolkata", PostalCode: "700016", CountryCode: "IN"}
@@ -159,7 +159,7 @@ func TestEveryFieldIsAcceptedAtItsLongest(t *testing.T) {
 		"label": 50, "line1": 200, "line2": 200, "city": 100, "postal_code": 20,
 	} {
 		body := addressWith(t, field, strings.Repeat("é", length))
-		readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated)
+		readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", body), http.StatusCreated)
 	}
 }
 
@@ -172,33 +172,36 @@ func TestAnUnacceptableAddressIsRefusedNamingTheField(t *testing.T) {
 		value   any
 		message string
 	}{
-		"no label":            {"label", nil, "label must not be empty"},
-		"blank label":         {"label", "   ", "label must not be empty"},
-		"long label":          {"label", strings.Repeat("a", 51), "label must be at most 50 characters"},
-		"no first line":       {"line1", "", "line1 must not be empty"},
-		"long first line":     {"line1", strings.Repeat("a", 201), "line1 must be at most 200 characters"},
-		"long second line":    {"line2", strings.Repeat("a", 201), "line2 must be at most 200 characters"},
-		"no city":             {"city", "", "city must not be empty"},
-		"long city":           {"city", strings.Repeat("a", 101), "city must be at most 100 characters"},
-		"no postal code":      {"postal_code", "", "postal_code must not be empty"},
-		"long postal code":    {"postal_code", strings.Repeat("1", 21), "postal_code must be at most 20 characters"},
-		"no country code":     {"country_code", "", "country_code must be two letters"},
-		"one letter":          {"country_code", "I", "country_code must be two letters"},
-		"three letters":       {"country_code", "IND", "country_code must be two letters"},
-		"not letters":         {"country_code", "1N", "country_code must be two letters"},
-		"not Latin letters":   {"country_code", "é", "country_code must be two letters"},
+		"no label":          {"label", nil, "label must not be empty"},
+		"blank label":       {"label", "   ", "label must not be empty"},
+		"long label":        {"label", strings.Repeat("a", 51), "label must be at most 50 characters"},
+		"no first line":     {"line1", "", "line1 must not be empty"},
+		"long first line":   {"line1", strings.Repeat("a", 201), "line1 must be at most 200 characters"},
+		"long second line":  {"line2", strings.Repeat("a", 201), "line2 must be at most 200 characters"},
+		"no city":           {"city", "", "city must not be empty"},
+		"long city":         {"city", strings.Repeat("a", 101), "city must be at most 100 characters"},
+		"no postal code":    {"postal_code", "", "postal_code must not be empty"},
+		"long postal code":  {"postal_code", strings.Repeat("1", 21), "postal_code must be at most 20 characters"},
+		"no country code":   {"country_code", "", "country_code must be two letters"},
+		"one letter":        {"country_code", "I", "country_code must be two letters"},
+		"three letters":     {"country_code", "IND", "country_code must be two letters"},
+		"not letters":       {"country_code", "1N", "country_code must be two letters"},
+		"not Latin letters": {"country_code", "é", "country_code must be two letters"},
+		// Upper-casing turns these into Latin letters.
+		"a long s":            {"country_code", "ſa", "country_code must be two letters"},
+		"a dotless i":         {"country_code", "ın", "country_code must be two letters"},
 		"a null character":    {"city", "Kol\x00kata", "city must not contain control characters"},
 		"a line break inside": {"line1", "12\nPark Street", "line1 must not contain control characters"},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := s.as(t, ada, http.MethodPost, "/addresses", addressWith(t, test.field, test.value))
+			got := s.callAs(t, ada, http.MethodPost, "/addresses", addressWith(t, test.field, test.value))
 
 			wantRefusal(t, got, http.StatusBadRequest, test.message)
 		})
 	}
 
-	listed := s.as(t, ada, http.MethodGet, "/addresses", "")
+	listed := s.callAs(t, ada, http.MethodGet, "/addresses", "")
 	if len(readData[[]address](t, listed, http.StatusOK)) != 0 {
 		t.Errorf("listed = %s, want none saved", listed.Data)
 	}
@@ -213,13 +216,14 @@ func TestAnUnreadableAddressBodyIsRefused(t *testing.T) {
 		"empty":             {"", notAddress},
 		"not JSON":          {"{", notAddress},
 		"an array":          {"[]", notAddress},
-		"a number as label": {addressWith(t, "label", 5), notAddress},
+		"a number as label": {addressWith(t, "label", 5), "label must be a string"},
+		"an object as city": {addressWith(t, "city", map[string]any{}), "city must be a string"},
 		"two objects":       {home + home, notAddress},
 		"too large":         {addressWith(t, "line1", strings.Repeat("a", 9000)), "body is too large"},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := s.as(t, ada, http.MethodPost, "/addresses", test.body)
+			got := s.callAs(t, ada, http.MethodPost, "/addresses", test.body)
 
 			wantRefusal(t, got, http.StatusBadRequest, test.message)
 		})
@@ -230,9 +234,9 @@ func TestAddressesAreNotReadyBeforeTheProfile(t *testing.T) {
 	s := newService(t)
 	nobody := uuid.NewV7()
 
-	wantRefusal(t, s.as(t, nobody, http.MethodPost, "/addresses", home), http.StatusNotFound, "not ready yet")
-	wantRefusal(t, s.as(t, nobody, http.MethodGet, "/addresses", ""), http.StatusNotFound, "not ready yet")
-	wantRefusal(t, s.as(t, nobody, http.MethodGet, "/addresses/"+uuid.NewV7().String(), ""),
+	wantRefusal(t, s.callAs(t, nobody, http.MethodPost, "/addresses", home), http.StatusNotFound, "not ready yet")
+	wantRefusal(t, s.callAs(t, nobody, http.MethodGet, "/addresses", ""), http.StatusNotFound, "not ready yet")
+	wantRefusal(t, s.callAs(t, nobody, http.MethodGet, "/addresses/"+uuid.NewV7().String(), ""),
 		http.StatusNotFound, "address not found")
 }
 
@@ -240,7 +244,7 @@ func TestACustomerSeesOnlyTheirOwnAddresses(t *testing.T) {
 	s := newService(t)
 	customers := s.newCustomers(t, 2)
 	ada, bob := customers[0], customers[1]
-	saved := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	saved := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 
 	// Another's id looks just like one that does not exist.
 	for name, id := range map[string]string{
@@ -251,15 +255,15 @@ func TestACustomerSeesOnlyTheirOwnAddresses(t *testing.T) {
 			for method, body := range map[string]string{
 				http.MethodGet: "", http.MethodPut: office, http.MethodDelete: "",
 			} {
-				wantRefusal(t, s.as(t, bob, method, path, body), http.StatusNotFound, "address not found")
+				wantRefusal(t, s.callAs(t, bob, method, path, body), http.StatusNotFound, "address not found")
 			}
 		})
 	}
-	listed := s.as(t, bob, http.MethodGet, "/addresses", "")
+	listed := s.callAs(t, bob, http.MethodGet, "/addresses", "")
 	if len(readData[[]address](t, listed, http.StatusOK)) != 0 {
 		t.Errorf("listed = %s, want none of another's", listed.Data)
 	}
-	kept := readData[address](t, s.as(t, ada, http.MethodGet, "/addresses/"+saved.ID, ""), http.StatusOK)
+	kept := readData[address](t, s.callAs(t, ada, http.MethodGet, "/addresses/"+saved.ID, ""), http.StatusOK)
 	if kept != saved {
 		t.Errorf("kept = %+v, want it unchanged as %+v", kept, saved)
 	}
@@ -271,10 +275,10 @@ const office = `{"label":"Office","line1":"5 Camac Street","city":"Kolkata",` +
 func TestAnEditedAddressIsReturnedAndSeenAgain(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
-	first := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
-	second := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	first := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	second := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 
-	edited := readData[address](t, s.as(t, ada, http.MethodPut, "/addresses/"+first.ID, office), http.StatusOK)
+	edited := readData[address](t, s.callAs(t, ada, http.MethodPut, "/addresses/"+first.ID, office), http.StatusOK)
 
 	// The whole address is replaced, so the second line that was left out goes.
 	want := address{ID: first.ID, Label: "Office", Line1: "5 Camac Street",
@@ -282,12 +286,12 @@ func TestAnEditedAddressIsReturnedAndSeenAgain(t *testing.T) {
 	if edited != want {
 		t.Errorf("edited = %+v, want %+v", edited, want)
 	}
-	viewed := readData[address](t, s.as(t, ada, http.MethodGet, "/addresses/"+first.ID, ""), http.StatusOK)
+	viewed := readData[address](t, s.callAs(t, ada, http.MethodGet, "/addresses/"+first.ID, ""), http.StatusOK)
 	if viewed != want {
 		t.Errorf("viewed = %+v, want %+v", viewed, want)
 	}
 	// It keeps its place, and the other address is as it was.
-	listed := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	listed := readData[[]address](t, s.callAs(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
 	if !slices.Equal(listed, []address{want, second}) {
 		t.Errorf("listed = %+v, want %+v then %+v", listed, want, second)
 	}
@@ -296,20 +300,20 @@ func TestAnEditedAddressIsReturnedAndSeenAgain(t *testing.T) {
 func TestADeletedAddressIsGone(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
-	doomed := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
-	kept := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", office), http.StatusCreated)
+	doomed := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	kept := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", office), http.StatusCreated)
 
-	deleted := s.as(t, ada, http.MethodDelete, "/addresses/"+doomed.ID, "")
+	deleted := s.callAs(t, ada, http.MethodDelete, "/addresses/"+doomed.ID, "")
 
 	if deleted.status != http.StatusOK || !deleted.Success || string(deleted.Data) != "null" {
 		t.Errorf("response = %d %s, want a 200 success with no data", deleted.status, deleted.body)
 	}
 	path := "/addresses/" + doomed.ID
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
-		wantRefusal(t, s.as(t, ada, method, path, ""), http.StatusNotFound, "address not found")
+		wantRefusal(t, s.callAs(t, ada, method, path, ""), http.StatusNotFound, "address not found")
 	}
-	wantRefusal(t, s.as(t, ada, http.MethodPut, path, home), http.StatusNotFound, "address not found")
-	listed := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	wantRefusal(t, s.callAs(t, ada, http.MethodPut, path, home), http.StatusNotFound, "address not found")
+	listed := readData[[]address](t, s.callAs(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
 	if !slices.Equal(listed, []address{kept}) {
 		t.Errorf("listed = %+v, want only %+v", listed, kept)
 	}
@@ -318,7 +322,7 @@ func TestADeletedAddressIsGone(t *testing.T) {
 func TestAnEditFollowsTheRulesOfAdding(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
-	saved := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	saved := readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 	path := "/addresses/" + saved.ID
 
 	tests := map[string]struct{ body, message string }{
@@ -330,16 +334,16 @@ func TestAnEditFollowsTheRulesOfAdding(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			wantRefusal(t, s.as(t, ada, http.MethodPut, path, test.body), http.StatusBadRequest, test.message)
+			wantRefusal(t, s.callAs(t, ada, http.MethodPut, path, test.body), http.StatusBadRequest, test.message)
 		})
 	}
-	viewed := readData[address](t, s.as(t, ada, http.MethodGet, path, ""), http.StatusOK)
+	viewed := readData[address](t, s.callAs(t, ada, http.MethodGet, path, ""), http.StatusOK)
 	if viewed != saved {
 		t.Errorf("viewed = %+v, want it unchanged as %+v", viewed, saved)
 	}
 
 	trimmed := readData[address](t,
-		s.as(t, ada, http.MethodPut, path, addressWith(t, "country_code", " gb ")), http.StatusOK)
+		s.callAs(t, ada, http.MethodPut, path, addressWith(t, "country_code", " gb ")), http.StatusOK)
 	if trimmed.CountryCode != "GB" {
 		t.Errorf("country_code = %q, want GB", trimmed.CountryCode)
 	}
@@ -350,13 +354,13 @@ func TestDeletingAnAddressFreesAPlaceUnderTheLimit(t *testing.T) {
 	ada := s.register(t)
 	var saved address
 	for range 20 {
-		saved = readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+		saved = readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 	}
 
-	readData[any](t, s.as(t, ada, http.MethodDelete, "/addresses/"+saved.ID, ""), http.StatusOK)
+	readData[any](t, s.callAs(t, ada, http.MethodDelete, "/addresses/"+saved.ID, ""), http.StatusOK)
 
-	readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
-	wantRefusal(t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusConflict, addressLimitMessage)
+	readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	wantRefusal(t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusConflict, addressLimitMessage)
 }
 
 const addressLimitMessage = "you can save at most 20 addresses"
@@ -366,17 +370,17 @@ func TestACustomerCanSaveTwentyAddressesAndNoMore(t *testing.T) {
 	customers := s.newCustomers(t, 2)
 	ada, bob := customers[0], customers[1]
 	for range 20 {
-		readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+		readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 	}
 
-	wantRefusal(t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusConflict, addressLimitMessage)
+	wantRefusal(t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusConflict, addressLimitMessage)
 
-	listed := s.as(t, ada, http.MethodGet, "/addresses", "")
+	listed := s.callAs(t, ada, http.MethodGet, "/addresses", "")
 	if count := len(readData[[]address](t, listed, http.StatusOK)); count != 20 {
 		t.Errorf("listed %d addresses, want 20", count)
 	}
 	// The limit is each customer's own.
-	readData[address](t, s.as(t, bob, http.MethodPost, "/addresses", home), http.StatusCreated)
+	readData[address](t, s.callAs(t, bob, http.MethodPost, "/addresses", home), http.StatusCreated)
 }
 
 func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
@@ -384,7 +388,7 @@ func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 	ada := s.register(t)
 	authorization := "Bearer " + token(t, s.key, ada, time.Hour)
 	for range 15 {
-		readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+		readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 	}
 
 	const attempts = 30
@@ -422,7 +426,7 @@ func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 	if !maps.Equal(counts, want) {
 		t.Errorf("statuses = %v, want %v", counts, want)
 	}
-	listed := s.as(t, ada, http.MethodGet, "/addresses", "")
+	listed := s.callAs(t, ada, http.MethodGet, "/addresses", "")
 	if count := len(readData[[]address](t, listed, http.StatusOK)); count != 20 {
 		t.Errorf("listed %d addresses, want 20", count)
 	}
@@ -464,7 +468,7 @@ func TestAnUnexpectedFailureIsGenericToTheClientAndLoggedInDetail(t *testing.T) 
 
 	for action, request := range addressRequests {
 		t.Run(action, func(t *testing.T) {
-			got := s.as(t, ada, request.method, request.path, request.body)
+			got := s.callAs(t, ada, request.method, request.path, request.body)
 
 			wantRefusal(t, got, http.StatusInternalServerError, "something went wrong")
 			logged := strings.Join(s.errorLines(), "")
