@@ -11,6 +11,9 @@ services:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - logigo-postgres-data:/var/lib/postgresql/data
+    configs:
+      - source: logigo-postgres-init
+        target: /docker-entrypoint-initdb.d/init.sql
     healthcheck:
       # -h forces TCP: the temporary server that runs during first-time setup
       # listens only on the socket, so it is not reported as ready.
@@ -22,3 +25,11 @@ services:
 volumes:
   logigo-postgres-data:
     name: logigo-postgres-data
+
+configs:
+  # Postgres runs this only when it first sets up an empty data volume. On a
+  # volume that already exists, create a database added here by hand:
+  #   docker exec logigo-postgres sh -c 'createdb -U "$POSTGRES_USER" identity'
+  logigo-postgres-init:
+    content: |
+      CREATE DATABASE identity;

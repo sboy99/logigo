@@ -1,0 +1,62 @@
+// Package httpapi serves Identity over HTTP.
+package httpapi
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/sboy99/logigo/platform/httpserver"
+	"github.com/sboy99/logigo/services/identity/internal/account"
+)
+
+// Handler answers Identity's requests.
+type Handler struct {
+	accounts *account.Service
+	logger   *slog.Logger
+}
+
+// NewHandler returns a Handler for accounts.
+func NewHandler(accounts *account.Service, logger *slog.Logger) *Handler {
+	return &Handler{accounts: accounts, logger: logger}
+}
+
+// Routes adds Identity's routes to router.
+func (h *Handler) Routes(router chi.Router) {
+	router.Post("/register", h.register)
+}
+
+type accountBody struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	body, err := readCredentials(w, r)
+	if err != nil {
+		httpserver.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	created, err := h.accounts.Register(r.Context(), body.Email, body.Password)
+	switch {
+	case errors.Is(err, account.ErrInvalidEmail), errors.Is(err, account.ErrInvalidPassword):
+		httpserver.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, account.ErrEmailTaken):
+		httpserver.WriteError(w, http.StatusConflict, account.ErrEmailTaken.Error())
+		return
+	case err != nil:
+		h.fail(w, r, "register failed", err)
+		return
+	}
+	httpserver.WriteData(w, http.StatusCreated, accountBody{ID: created.ID.String(), Email: created.Email})
+}
+
+// fail logs what went wrong and tells the client only that something did.
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, message string, err error) {
+	h.logger.ErrorContext(r.Context(), message, "error", err)
+	httpserver.WriteError(w, http.StatusInternalServerError, "something went wrong")
+}

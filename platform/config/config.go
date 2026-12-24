@@ -18,6 +18,9 @@ const (
 
 	shutdownTimeoutVar = "SHUTDOWN_TIMEOUT"
 
+	// IdentityDatabaseURLVar holds a secret, so it has no default.
+	IdentityDatabaseURLVar = "IDENTITY_DATABASE_URL"
+
 	defaultListenAddr      = ":8080"
 	defaultLogLevel        = slog.LevelInfo
 	defaultShutdownTimeout = 10 * time.Second
@@ -28,11 +31,13 @@ type Config struct {
 	ListenAddr      string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+
+	IdentityDatabaseURL string
 }
 
-// Load reads the settings, using a default for each variable that is not set.
-// A variable that is set to an invalid value, including an empty one, is an
-// error naming it.
+// Load reads the settings, using a default for each optional variable that is
+// not set. A required variable that is missing, and any variable set to an
+// invalid value, including an empty one, is an error naming it.
 func Load() (Config, error) {
 	listenAddr, err := load(listenAddrVar, defaultListenAddr, parseListenAddr)
 	if err != nil {
@@ -46,11 +51,26 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	identityDatabaseURL, err := require(IdentityDatabaseURLVar)
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
 		ListenAddr:      listenAddr,
 		LogLevel:        logLevel,
 		ShutdownTimeout: shutdownTimeout,
+
+		IdentityDatabaseURL: identityDatabaseURL,
 	}, nil
+}
+
+// require returns the variable called name, which must be set and not empty.
+func require(name string) (string, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return "", fmt.Errorf("%s is required, see .env.example", name)
+	}
+	return value, nil
 }
 
 // load parses the variable called name, or returns fallback if it is not set.
