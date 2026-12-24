@@ -99,7 +99,8 @@ func (b *logBuffer) String() string {
 }
 
 type service struct {
-	url  string
+	url     string
+	handler http.Handler
 	db   *pgxpool.Pool
 	logs *logBuffer
 	bus  *membus.Bus
@@ -137,7 +138,7 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return service{url: server.URL, db: db, logs: logs, bus: bus, key: key}
+	return service{url: server.URL, handler: router, db: db, logs: logs, bus: bus, key: key}
 }
 
 func newSigningKey(t *testing.T) ed25519.PrivateKey {

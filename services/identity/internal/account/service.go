@@ -5,8 +5,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"time"
 	"uuid"
 )
+
+// saveTimeout bounds saving and announcing a new account, which no longer stops
+// when its caller does.
+const saveTimeout = 10 * time.Second
 
 // Service carries out what a person can do with an account.
 type Service struct {
@@ -35,6 +40,10 @@ func (s *Service) Register(ctx context.Context, email, password string) (Account
 		Email:        email,
 		PasswordHash: hashPassword(password),
 	}
+	// From here a caller who gives up must not leave a saved account that was
+	// neither announced nor reported.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
 	if err := s.store.Create(ctx, created); err != nil {
 		return Account{}, fmt.Errorf("create account: %w", err)
 	}

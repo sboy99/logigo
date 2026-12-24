@@ -47,6 +47,5 @@ func (a *Announcer) publishRegistered(ctx context.Context, registered account.Ac
 	if err != nil {
 		return fmt.Errorf("encode: %w", err)
 	}
-	// The account is saved, so a client hanging up must not stop the event.
-	return a.publisher.Publish(context.WithoutCancel(ctx), events.UserRegisteredTopic, payload)
+	return a.publisher.Publish(ctx, events.UserRegisteredTopic, payload)
 }
