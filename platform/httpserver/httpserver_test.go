@@ -1,0 +1,265 @@
+package httpserver_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/sboy99/logigo/platform/httpserver"
+)
+
+const testShutdownTimeout = time.Second
+
+// startServer runs handler on an ephemeral local port and returns its base URL.
+// The server is stopped, and its result checked, when the test ends.
+func startServer(t *testing.T, handler http.Handler) string {
+	t.Helper()
+
+	listener := listen(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := run(ctx, listener, handler, testShutdownTimeout)
+
+	t.Cleanup(func() {
+		cancel()
+		if err := <-result; err != nil {
+			t.Errorf("Run returned %v, want nil", err)
+		}
+	})
+
+	return "http://" + listener.Addr().String()
+}
+
+func listen(t *testing.T) net.Listener {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	return listener
+}
+
+// run starts httpserver.Run and returns the channel that receives its result.
+func run(ctx context.Context, listener net.Listener, handler http.Handler, timeout time.Duration) <-chan error {
+	result := make(chan error, 1)
+	go func() { result <- httpserver.Run(ctx, listener, handler, timeout) }()
+	return result
+}
+
+// watchedListener closes closed once the server stops listening, which is how a
+// test learns that shutdown has started.
+type watchedListener struct {
+	net.Listener
+	closed chan struct{}
+	once   sync.Once
+}
+
+func watch(listener net.Listener) *watchedListener {
+	return &watchedListener{Listener: listener, closed: make(chan struct{})}
+}
+
+func (l *watchedListener) Close() error {
+	err := l.Listener.Close()
+	l.once.Do(func() { close(l.closed) })
+	return err
+}
+
+type reply struct {
+	status int
+	body   string
+	err    error
+}
+
+// slowServer is a running server with one request held open on a test route.
+type slowServer struct {
+	address  string
+	shutdown context.CancelFunc
+	stopping <-chan struct{} // closed once the server stops listening
+	release  func()          // lets the held request answer
+	reply    <-chan reply    // what the client of the held request got
+	result   <-chan error    // what Run returned
+}
+
+// startSlowRequest runs the shared router plus a slow route, and returns once a
+// request to that route is inside its handler.
+func startSlowRequest(t *testing.T, timeout time.Duration) slowServer {
+	t.Helper()
+
+	entered := make(chan struct{})
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	router := httpserver.NewRouter()
+	router.Get("/slow", func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-released
+		_, _ = io.WriteString(w, "done")
+	})
+
+	listener := watch(listen(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		release()
+		cancel()
+	})
+	result := run(ctx, listener, router, timeout)
+
+	address := listener.Addr().String()
+	replies := make(chan reply, 1)
+	go func() { replies <- get("http://" + address + "/slow") }()
+	select {
+	case <-entered:
+	case got := <-replies:
+		t.Fatalf("request ended before reaching the handler: %+v", got)
+	}
+
+	return slowServer{
+		address:  address,
+		shutdown: cancel,
+		stopping: listener.closed,
+		release:  release,
+		reply:    replies,
+		result:   result,
+	}
+}
+
+func get(url string) reply {
+	res, err := http.Get(url)
+	if err != nil {
+		return reply{err: err}
+	}
+	defer res.Body.Close()
+
+	body, err := io.ReadAll(res.Body)
+	return reply{status: res.StatusCode, body: string(body), err: err}
+}
+
+func send(t *testing.T, method, url string) (*http.Response, string) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), method, url, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer res.Body.Close()
+
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return res, string(body)
+}
+
+func TestHealthzAnswersOK(t *testing.T) {
+	base := startServer(t, httpserver.NewRouter())
+
+	res, body := send(t, http.MethodGet, base+"/healthz")
+
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", res.StatusCode)
+	}
+	if got := res.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	if want := `{"status":"ok"}`; body != want {
+		t.Errorf("body = %q, want %q", body, want)
+	}
+}
+
+func TestHealthzRejectsOtherMethods(t *testing.T) {
+	base := startServer(t, httpserver.NewRouter())
+
+	methods := []string{
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+	}
+	for _, method := range methods {
+		t.Run(method, func(t *testing.T) {
+			res, _ := send(t, method, base+"/healthz")
+
+			if res.StatusCode != http.StatusMethodNotAllowed {
+				t.Errorf("status = %d, want 405", res.StatusCode)
+			}
+		})
+	}
+}
+
+func TestUnknownPathIsNotFound(t *testing.T) {
+	base := startServer(t, httpserver.NewRouter())
+
+	res, _ := send(t, http.MethodGet, base+"/nope")
+
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestRunReturnsErrorWhenServingFails(t *testing.T) {
+	listener := listen(t)
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+
+	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(), testShutdownTimeout)
+
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Run returned %v, want net.ErrClosed", err)
+	}
+}
+
+func TestShutdownCompletesInFlightRequest(t *testing.T) {
+	server := startSlowRequest(t, testShutdownTimeout)
+
+	server.shutdown()
+	<-server.stopping
+	server.release()
+
+	got := <-server.reply
+	if got.err != nil || got.status != http.StatusOK || got.body != "done" {
+		t.Errorf("reply = %+v, want 200 done", got)
+	}
+	if err := <-server.result; err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+}
+
+func TestShutdownRefusesNewConnections(t *testing.T) {
+	server := startSlowRequest(t, testShutdownTimeout)
+
+	server.shutdown()
+	<-server.stopping
+
+	conn, err := net.Dial("tcp", server.address)
+	if err == nil {
+		conn.Close()
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("Dial during shutdown returned %v, want connection refused", err)
+	}
+}
+
+func TestShutdownTimeoutClosesConnectionAndReturnsError(t *testing.T) {
+	server := startSlowRequest(t, 10*time.Millisecond)
+
+	server.shutdown()
+
+	if err := <-server.result; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Run returned %v, want context.DeadlineExceeded", err)
+	}
+	// The handler is still held, so only a closed connection can end this.
+	if got := <-server.reply; got.err == nil {
+		t.Errorf("reply = %+v, want a closed connection", got)
+	}
+}
