@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 	"uuid"
@@ -25,29 +26,65 @@ func NewService(repository Repository, producer Producer, addresses AddressLooku
 
 // Booking is what a customer says to book a delivery.
 type Booking struct {
+	// IdempotencyKey is the same when the customer sends this booking again.
+	IdempotencyKey  string
 	PickupAddressID uuid.UUID
 	Dropoff         Address
 }
 
-// Book books a delivery for the customer. It returns an *InvalidAddressError for
-// the drop-off address, or ErrAddressNotFound for the pickup address.
-func (s *Service) Book(ctx context.Context, customerID uuid.UUID, booking Booking) (Order, error) {
-	dropoff, err := booking.Dropoff.checked()
+// Book books a delivery for the customer. A repeat of an earlier booking, with
+// its key, books nothing: Book returns that order as it is now and reports that
+// it is not new. It returns an *InvalidAddressError for the drop-off address,
+// ErrAddressNotFound for the pickup address, or ErrKeyReused.
+func (s *Service) Book(ctx context.Context, customerID uuid.UUID, booking Booking) (booked Order, isNew bool, err error) {
+	booking.Dropoff, err = booking.Dropoff.checked()
 	if err != nil {
-		return Order{}, err
+		return Order{}, false, err
 	}
+	// Before the address is looked up, which may have been deleted since.
+	booked, err = s.earlier(ctx, customerID, booking)
+	if !errors.Is(err, ErrNotFound) {
+		return booked, false, err
+	}
+	booked, err = s.create(ctx, customerID, booking)
+	// The same booking, sent at the same moment, was saved first.
+	if errors.Is(err, ErrKeyTaken) {
+		booked, err = s.earlier(ctx, customerID, booking)
+		return booked, false, err
+	}
+	return booked, err == nil, err
+}
+
+// earlier returns the order already booked with the booking's key. It returns
+// ErrNotFound if there is none, or ErrKeyReused if the booking asks for
+// something else.
+func (s *Service) earlier(ctx context.Context, customerID uuid.UUID, booking Booking) (Order, error) {
+	first, err := s.repository.FindByKey(ctx, customerID, booking.IdempotencyKey)
+	if err != nil {
+		return Order{}, fmt.Errorf("find an earlier booking: %w", err)
+	}
+	if first.PickupAddressID != booking.PickupAddressID || first.Dropoff != booking.Dropoff {
+		return Order{}, ErrKeyReused
+	}
+	return first, nil
+}
+
+// create saves and announces the order for a booking whose drop-off is checked.
+func (s *Service) create(ctx context.Context, customerID uuid.UUID, booking Booking) (Order, error) {
 	pickup, err := s.pickup(ctx, customerID, booking.PickupAddressID)
 	if err != nil {
 		return Order{}, fmt.Errorf("look up the pickup address: %w", err)
 	}
 	saved, err := s.repository.Create(ctx, Order{
-		ID:         uuid.NewV7(),
-		CustomerID: customerID,
-		Status:     StatusPending,
-		Pickup:     pickup,
-		Dropoff:    dropoff,
-		Amount:     deliveryFee,
-		Currency:   deliveryFeeCurrency,
+		ID:              uuid.NewV7(),
+		CustomerID:      customerID,
+		Status:          StatusPending,
+		Pickup:          pickup,
+		Dropoff:         booking.Dropoff,
+		Amount:          deliveryFee,
+		Currency:        deliveryFeeCurrency,
+		IdempotencyKey:  booking.IdempotencyKey,
+		PickupAddressID: booking.PickupAddressID,
 	})
 	if err != nil {
 		return Order{}, fmt.Errorf("create order: %w", err)

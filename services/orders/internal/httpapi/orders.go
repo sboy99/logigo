@@ -87,18 +87,28 @@ func (h *Handler) book(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	key, err := readIdempotencyKey(r)
+	if err != nil {
+		httpserver.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	booking, err := readBooking(w, r)
 	if err != nil {
 		httpserver.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	booked, err := h.orders.Book(r.Context(), customerID, booking)
+	booking.IdempotencyKey = key
+	booked, isNew, err := h.orders.Book(r.Context(), customerID, booking)
 	if err != nil {
 		h.refuse(w, r, failed, err)
 		return
 	}
-	httpserver.WriteData(w, http.StatusCreated, newOrderBody(booked))
+	status := http.StatusOK
+	if isNew {
+		status = http.StatusCreated
+	}
+	httpserver.WriteData(w, status, newOrderBody(booked))
 }
 
 // view answers with one of the caller's orders. It runs behind auth.Require.
