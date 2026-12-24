@@ -1,2 +1,8 @@
+# Build output
+/all
+/bin/
+*.test
+*.out
+
 # Local environment files
 .env
