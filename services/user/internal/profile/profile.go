@@ -27,11 +27,21 @@ type Registration struct {
 	Email  string
 }
 
-// Repository keeps profiles.
+// Repository keeps profiles and their addresses.
 type Repository interface {
 	// Create saves a profile for the registration. It does nothing, and returns
 	// no error, if the user already has one, however closely the calls race.
 	Create(ctx context.Context, registration Registration) error
 	// Find returns the user's profile, or ErrNotFound.
 	Find(ctx context.Context, userID uuid.UUID) (Profile, error)
+
+	// AddAddress saves an address for the user. It returns ErrNotFound if they
+	// have no profile, and ErrAddressLimit if they already have limit addresses,
+	// however closely the calls race.
+	AddAddress(ctx context.Context, userID uuid.UUID, address Address, limit int) error
+	// ListAddresses returns the user's addresses, oldest first.
+	ListAddresses(ctx context.Context, userID uuid.UUID) ([]Address, error)
+	// FindAddress returns the user's address with the id, or ErrAddressNotFound,
+	// also when the id is another user's.
+	FindAddress(ctx context.Context, userID, addressID uuid.UUID) (Address, error)
 }

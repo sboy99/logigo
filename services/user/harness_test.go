@@ -186,7 +186,15 @@ func (r response) errorMessage() string {
 func (s service) get(t *testing.T, path, authorization string) response {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.url+path, strings.NewReader(""))
+	return s.call(t, http.MethodGet, path, authorization, "")
+}
+
+// call sends body to path with the Authorization header, or without one if it is
+// "".
+func (s service) call(t *testing.T, method, path, authorization, body string) response {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), method, s.url+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -195,7 +203,7 @@ func (s service) get(t *testing.T, path, authorization string) response {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("GET %s: %v", path, err)
+		t.Fatalf("%s %s: %v", method, path, err)
 	}
 	defer res.Body.Close()
 
