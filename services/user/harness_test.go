@@ -77,12 +77,12 @@ func newService(t *testing.T) service {
 }
 
 // serve builds User on db and serves its routes until the test ends.
-func serve(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey) service {
+func serve(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey, options ...membus.Option) service {
 	t.Helper()
 
 	logs := &logBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
-	bus := membus.New(logger)
+	bus := membus.New(logger, options...)
 	app, err := user.New(t.Context(), user.Deps{
 		DB:              db,
 		Subscriber:      bus,
