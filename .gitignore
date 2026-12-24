@@ -3,3 +3,6 @@
 /bin/
 *.test
 *.out
+
+# Local environment files
+.env
