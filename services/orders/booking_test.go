@@ -71,7 +71,7 @@ func TestAnOrderIsSavedBeforeItIsAnnounced(t *testing.T) {
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return err
 		}
-		status, _, _ := servicetest.Call(t, http.MethodGet, s.url+"/orders/"+event.OrderID.String(), authorization, "")
+		status := servicetest.Call(t, http.MethodGet, s.url+"/orders/"+event.OrderID.String(), authorization, "").Status
 		statuses <- status
 		return nil
 	})
@@ -140,7 +140,7 @@ func TestABookingStandsWhenItCannotBeAnnounced(t *testing.T) {
 	if viewed != booked {
 		t.Errorf("viewed = %+v, want %+v", viewed, booked)
 	}
-	if logged := strings.Join(s.errorLines(), ""); !strings.Contains(logged, "order.created not published") {
+	if logged := strings.Join(s.logs.ErrorLines(), ""); !strings.Contains(logged, "order.created not published") {
 		t.Errorf("errors = %s, want the unpublished event reported", logged)
 	}
 }

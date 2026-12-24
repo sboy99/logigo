@@ -13,17 +13,6 @@ import (
 	"github.com/sboy99/logigo/services/orders"
 )
 
-// errorLines returns the log's error lines.
-func (s service) errorLines() []string {
-	var lines []string
-	for line := range strings.Lines(s.logs.String()) {
-		if strings.Contains(line, `"level":"ERROR"`) {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
-
 // wantNoOrder checks that no order was announced, which every saved one is. It
 // closes the bus.
 func (s service) wantNoOrder(t *testing.T) {
@@ -59,7 +48,7 @@ func wantLookupFailure(t *testing.T, lookup lookupFunc, cause string) {
 	got := s.callAs(t, uuid.NewV7(), http.MethodPost, "/orders", booking(uuid.NewV7(), dropoff))
 
 	wantRefusal(t, got, http.StatusInternalServerError, "something went wrong")
-	if logged := strings.Join(s.errorLines(), ""); !strings.Contains(logged, cause) {
+	if logged := strings.Join(s.logs.ErrorLines(), ""); !strings.Contains(logged, cause) {
 		t.Errorf("errors = %s, want %q", logged, cause)
 	}
 	s.wantNoOrder(t)
@@ -199,7 +188,7 @@ func TestAnUnexpectedFailureIsGenericToTheClientAndLoggedInDetail(t *testing.T) 
 			got := s.callAs(t, uuid.NewV7(), request.method, request.path, request.body)
 
 			wantRefusal(t, got, http.StatusInternalServerError, "something went wrong")
-			logged := strings.Join(s.errorLines(), "")
+			logged := strings.Join(s.logs.ErrorLines(), "")
 			if !strings.Contains(logged, request.failed) || !strings.Contains(logged, "closed pool") {
 				t.Errorf("errors = %s, want %q and its cause", logged, request.failed)
 			}

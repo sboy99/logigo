@@ -3,8 +3,6 @@ package producer
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"time"
 	"uuid"
@@ -55,14 +53,6 @@ func (p *Producer) Paid(ctx context.Context, paid order.Order) {
 }
 
 func (p *Producer) publish(ctx context.Context, topic string, eventID, orderID uuid.UUID, event any) {
-	payload, err := json.Marshal(event)
-	if err != nil {
-		err = fmt.Errorf("encode: %w", err)
-	} else {
-		err = p.publisher.Publish(ctx, topic, eventID.String(), payload)
-	}
-	if err != nil {
-		p.logger.ErrorContext(ctx, topic+" not published",
-			"order_id", orderID.String(), "error", err)
-	}
+	messaging.PublishJSON(ctx, p.publisher, p.logger, topic, eventID.String(), event,
+		slog.String("order_id", orderID.String()))
 }

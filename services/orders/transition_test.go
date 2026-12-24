@@ -23,7 +23,7 @@ func (s service) restarted(t *testing.T, options ...membus.Option) service {
 func (s service) wantLogged(t *testing.T, parts ...string) {
 	t.Helper()
 
-	lines := s.errorLines()
+	lines := s.logs.ErrorLines()
 	if len(lines) != 1 {
 		t.Fatalf("errors = %v, want one", lines)
 	}
@@ -64,58 +64,67 @@ var arrivals = map[string]func(t *testing.T, s service, orderID string) string{
 	},
 }
 
+// history is what has happened to an order.
+type history struct {
+	applied []string
+	status  string
+	// moves holds the events that are allowed now and where they lead.
+	moves map[string]string
+}
+
+var histories = map[string]history{
+	"a new order": {nil, "pending",
+		map[string]string{"payment.succeeded": "paid", "payment.failed": "cancelled"}},
+	"a paid order": {[]string{"payment.succeeded"}, "paid",
+		map[string]string{"shipment.assigned": "assigned", "shipment.failed": "cancelled"}},
+	"an assigned order": {[]string{"payment.succeeded", "shipment.assigned"}, "assigned",
+		map[string]string{"shipment.delivered": "delivered"}},
+	"a delivered order": {
+		[]string{"payment.succeeded", "shipment.assigned", "shipment.delivered"}, "delivered", nil},
+	"an order whose payment failed": {[]string{"payment.failed"}, "cancelled", nil},
+	"an order that found no driver": {
+		[]string{"payment.succeeded", "shipment.failed"}, "cancelled", nil},
+}
+
 // Every event arriving at an order with every history. It moves the order as the
 // spec's table says, or is a duplicate of one that has, or is refused.
 func TestOnlyTheAllowedChangesMoveAnOrder(t *testing.T) {
-	histories := map[string]struct {
-		applied []string
-		status  string
-		// moves holds the events that are allowed now and where they lead.
-		moves map[string]string
-	}{
-		"a new order": {nil, "pending",
-			map[string]string{"payment.succeeded": "paid", "payment.failed": "cancelled"}},
-		"a paid order": {[]string{"payment.succeeded"}, "paid",
-			map[string]string{"shipment.assigned": "assigned", "shipment.failed": "cancelled"}},
-		"an assigned order": {[]string{"payment.succeeded", "shipment.assigned"}, "assigned",
-			map[string]string{"shipment.delivered": "delivered"}},
-		"a delivered order": {
-			[]string{"payment.succeeded", "shipment.assigned", "shipment.delivered"}, "delivered", nil},
-		"an order whose payment failed": {[]string{"payment.failed"}, "cancelled", nil},
-		"an order that found no driver": {
-			[]string{"payment.succeeded", "shipment.failed"}, "cancelled", nil},
-	}
-	for name, history := range histories {
-		for event, publish := range arrivals {
-			t.Run(event+" for "+name, func(t *testing.T) {
-				s := newService(t)
-				userID, booked := s.bookedOrder(t)
-				for _, earlier := range history.applied {
-					s = s.after(t, func(s service) { arrivals[earlier](t, s, booked.ID) })
-				}
-				next, allowed := history.moves[event]
-				duplicate := slices.Contains(history.applied, event)
-
-				eventID := publish(t, s, booked.ID)
-				paid := s.paidOrders(t)
-
-				want := history.status
-				if allowed {
-					want = next
-				}
-				if status := s.view(t, userID, booked.ID).Status; status != want {
-					t.Errorf("status = %q, want %s", status, want)
-				}
-				if announced := allowed && next == "paid"; announced != (len(paid) == 1) || len(paid) > 1 {
-					t.Errorf("published order.paid %+v, want one: %t", paid, announced)
-				}
-				if !allowed && !duplicate {
-					s.wantLogged(t, `"event_id":"`+eventID+`"`, "not allowed")
-				} else if lines := s.errorLines(); len(lines) != 0 {
-					t.Errorf("errors = %v, want none", lines)
-				}
-			})
+	for name, past := range histories {
+		for event := range arrivals {
+			t.Run(event+" for "+name, func(t *testing.T) { wantArrival(t, past, event) })
 		}
+	}
+}
+
+// wantArrival checks what the event does to an order with the history.
+func wantArrival(t *testing.T, past history, event string) {
+	t.Helper()
+
+	s := newService(t)
+	userID, booked := s.bookedOrder(t)
+	for _, earlier := range past.applied {
+		s = s.after(t, func(s service) { arrivals[earlier](t, s, booked.ID) })
+	}
+	next, allowed := past.moves[event]
+	duplicate := slices.Contains(past.applied, event)
+
+	eventID := arrivals[event](t, s, booked.ID)
+	paid := s.paidOrders(t)
+
+	want := past.status
+	if allowed {
+		want = next
+	}
+	if status := s.view(t, userID, booked.ID).Status; status != want {
+		t.Errorf("status = %q, want %s", status, want)
+	}
+	if announced := allowed && next == "paid"; announced != (len(paid) == 1) || len(paid) > 1 {
+		t.Errorf("published order.paid %+v, want one: %t", paid, announced)
+	}
+	if !allowed && !duplicate {
+		s.wantLogged(t, `"event_id":"`+eventID+`"`, "not allowed")
+	} else if lines := s.logs.ErrorLines(); len(lines) != 0 {
+		t.Errorf("errors = %v, want none", lines)
 	}
 }
 
@@ -149,7 +158,7 @@ func TestARepeatedEventChangesNothing(t *testing.T) {
 			if got := len(s.paidOrders(t)) + len(paid); got != test.paid {
 				t.Errorf("published %d order.paid, want %d", got, test.paid)
 			}
-			if lines := later.errorLines(); len(lines) != 0 {
+			if lines := later.logs.ErrorLines(); len(lines) != 0 {
 				t.Errorf("errors = %v, want none", lines)
 			}
 		})
@@ -171,7 +180,7 @@ func TestEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
 	if len(paid) != 2 || paid[0].EventID != paid[1].EventID {
 		t.Errorf("delivered order.paid %+v, want one event twice", paid)
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -192,7 +201,7 @@ func TestShipmentEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
 		if status := twice.view(t, userID, booked.ID).Status; status != step.status {
 			t.Errorf("status = %q, want %s", status, step.status)
 		}
-		if lines := twice.errorLines(); len(lines) != 0 {
+		if lines := twice.logs.ErrorLines(); len(lines) != 0 {
 			t.Errorf("errors = %v, want none", lines)
 		}
 	}
@@ -216,7 +225,7 @@ func TestCopiesOfAPaymentHandledAtOnceMoveTheOrderOnce(t *testing.T) {
 	if len(paid) != 1 {
 		t.Errorf("published %d order.paid, want 1", len(paid))
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -247,7 +256,7 @@ func TestOpposingPaymentsAtOnceApplyOnlyOne(t *testing.T) {
 		}
 	}
 	// The loser of each pair is refused.
-	if got := len(s.errorLines()); got != orderCount {
+	if got := len(s.logs.ErrorLines()); got != orderCount {
 		t.Errorf("logged %d errors, want %d", got, orderCount)
 	}
 }

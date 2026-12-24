@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/sboy99/logigo/platform/servicetest"
 )
 
 type address struct {
@@ -51,15 +53,15 @@ func (s service) newCustomers(t *testing.T, count int) []uuid.UUID {
 func (s service) callAs(t *testing.T, userID uuid.UUID, method, path, body string) response {
 	t.Helper()
 
-	return s.call(t, method, path, "Bearer "+token(t, s.key, userID, time.Hour), body)
+	return s.call(t, method, path, "Bearer "+servicetest.Token(t, s.key, userID, time.Hour), body)
 }
 
 // readData decodes the data of a response that succeeded with status.
 func readData[T any](t *testing.T, got response, status int) T {
 	t.Helper()
 
-	if got.status != status || !got.Success {
-		t.Fatalf("response = %d %s, want a %d success", got.status, got.body, status)
+	if got.Status != status || !got.Success {
+		t.Fatalf("response = %d %s, want a %d success", got.Status, got.Body, status)
 	}
 	var data T
 	if err := json.Unmarshal(got.Data, &data); err != nil {
@@ -72,8 +74,8 @@ func readData[T any](t *testing.T, got response, status int) T {
 func wantRefusal(t *testing.T, got response, status int, message string) {
 	t.Helper()
 
-	if got.status != status || got.errorMessage() != message || string(got.Data) != "null" {
-		t.Errorf("response = %d %s, want %d %q", got.status, got.body, status, message)
+	if got.Status != status || got.ErrorMessage() != message || string(got.Data) != "null" {
+		t.Errorf("response = %d %s, want %d %q", got.Status, got.Body, status, message)
 	}
 }
 
@@ -305,8 +307,8 @@ func TestADeletedAddressIsGone(t *testing.T) {
 
 	deleted := s.callAs(t, ada, http.MethodDelete, "/addresses/"+doomed.ID, "")
 
-	if deleted.status != http.StatusOK || !deleted.Success || string(deleted.Data) != "null" {
-		t.Errorf("response = %d %s, want a 200 success with no data", deleted.status, deleted.body)
+	if deleted.Status != http.StatusOK || !deleted.Success || string(deleted.Data) != "null" {
+		t.Errorf("response = %d %s, want a 200 success with no data", deleted.Status, deleted.Body)
 	}
 	path := "/addresses/" + doomed.ID
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
@@ -386,7 +388,7 @@ func TestACustomerCanSaveTwentyAddressesAndNoMore(t *testing.T) {
 func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 	s := newService(t)
 	ada := s.register(t)
-	authorization := "Bearer " + token(t, s.key, ada, time.Hour)
+	authorization := "Bearer " + servicetest.Token(t, s.key, ada, time.Hour)
 	for range 15 {
 		readData[address](t, s.callAs(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
 	}
@@ -398,7 +400,7 @@ func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 	for range attempts {
 		ready.Go(func() {
 			<-start
-			statuses <- s.call(t, http.MethodPost, "/addresses", authorization, home).status
+			statuses <- s.call(t, http.MethodPost, "/addresses", authorization, home).Status
 		})
 	}
 	close(start)
@@ -433,8 +435,8 @@ func TestAddressesRefuseEveryTokenButAValidOne(t *testing.T) {
 	authorizations := map[string]string{
 		"no header":   "",
 		"not a token": "Bearer not-a-token",
-		"expired":     "Bearer " + token(t, s.key, ada, -time.Second),
-		"wrong key":   "Bearer " + token(t, newKey(t), ada, time.Hour),
+		"expired":     "Bearer " + servicetest.Token(t, s.key, ada, -time.Second),
+		"wrong key":   "Bearer " + servicetest.Token(t, servicetest.NewKey(t), ada, time.Hour),
 	}
 
 	for action, request := range addressRequests {
@@ -458,7 +460,7 @@ func TestAnUnexpectedFailureIsGenericToTheClientAndLoggedInDetail(t *testing.T) 
 			got := s.callAs(t, ada, request.method, request.path, request.body)
 
 			wantRefusal(t, got, http.StatusInternalServerError, "something went wrong")
-			logged := strings.Join(s.errorLines(), "")
+			logged := strings.Join(s.logs.ErrorLines(), "")
 			if !strings.Contains(logged, action+" address") || !strings.Contains(logged, "closed pool") {
 				t.Errorf("errors = %s, want the %s failure and its cause", logged, action)
 			}

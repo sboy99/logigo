@@ -10,6 +10,7 @@ import (
 
 	"github.com/sboy99/logigo/contracts/events"
 	"github.com/sboy99/logigo/platform/messaging/membus"
+	"github.com/sboy99/logigo/platform/servicetest"
 )
 
 // newDuplicatingService builds User on a bus that delivers every nth event
@@ -17,7 +18,7 @@ import (
 func newDuplicatingService(t *testing.T, n int) service {
 	t.Helper()
 
-	return serve(t, newDatabase(t), newKey(t), membus.DuplicateEvery(n))
+	return serve(t, newDatabase(t), servicetest.NewKey(t), membus.DuplicateEvery(n))
 }
 
 // watch subscribes to user.registered beside User, so that it gets as many
@@ -49,7 +50,7 @@ func TestARegistrationTheBusDuplicatesLeavesOneProfile(t *testing.T) {
 	if got := readProfile(t, s.profileOf(t, event.UserID)); got.Email != "ada@example.com" {
 		t.Errorf("profile = %+v, want ada@example.com", got)
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -79,7 +80,7 @@ func TestOnlyEveryNthEventIsDeliveredTwice(t *testing.T) {
 	}
 	s.close(t)
 
-	logs := strings.Join(s.errorLines(), "")
+	logs := strings.Join(s.logs.ErrorLines(), "")
 	for i, want := range []int{1, 1, 2, 1, 1, 2} {
 		if got := strings.Count(logs, `"event_id":"`+ids[i]+`"`); got != want {
 			t.Errorf("%s handled %d times, want %d", ids[i], got, want)
@@ -105,7 +106,7 @@ func TestClosingTheBusWaitsForBothCopiesRunningAtOnce(t *testing.T) {
 	for range 2 {
 		select {
 		case <-entered:
-		case <-time.After(deliveryTimeout):
+		case <-time.After(servicetest.DeliveryTimeout):
 			t.Fatal("the two copies did not run at once")
 		}
 	}

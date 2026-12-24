@@ -42,23 +42,27 @@ func (s *Service) Book(ctx context.Context, customerID uuid.UUID, booking Bookin
 		return Order{}, false, err
 	}
 	// Before the address is looked up, which may have been deleted since.
-	booked, err = s.earlier(ctx, customerID, booking)
+	booked, err = s.bookedUnderKey(ctx, customerID, booking)
 	if !errors.Is(err, ErrNotFound) {
 		return booked, false, err
 	}
-	booked, err = s.create(ctx, customerID, booking)
-	// The same booking, sent at the same moment, was saved first.
-	if errors.Is(err, ErrKeyTaken) {
-		booked, err = s.earlier(ctx, customerID, booking)
+	booked, createErr := s.create(ctx, customerID, booking)
+	if createErr == nil {
+		return booked, true, nil
+	}
+	// The same booking, sent at the same moment, may have been saved since. That
+	// can show as any failure here, so the key is looked up whichever it was.
+	booked, err = s.bookedUnderKey(ctx, customerID, booking)
+	if err == nil || errors.Is(err, ErrKeyReused) {
 		return booked, false, err
 	}
-	return booked, err == nil, err
+	return Order{}, false, createErr
 }
 
-// earlier returns the order already booked with the booking's key. It returns
-// ErrNotFound if there is none, or ErrKeyReused if the booking asks for
+// bookedUnderKey returns the order already booked with the booking's key. It
+// returns ErrNotFound if there is none, or ErrKeyReused if the booking asks for
 // something else.
-func (s *Service) earlier(ctx context.Context, customerID uuid.UUID, booking Booking) (Order, error) {
+func (s *Service) bookedUnderKey(ctx context.Context, customerID uuid.UUID, booking Booking) (Order, error) {
 	first, err := s.repository.FindByKey(ctx, customerID, booking.IdempotencyKey)
 	if err != nil {
 		return Order{}, fmt.Errorf("find an earlier booking: %w", err)

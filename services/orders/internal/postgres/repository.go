@@ -68,17 +68,17 @@ func (r *Repository) Create(ctx context.Context, created order.Order) (order.Ord
 
 // Find returns the customer's order with the id.
 func (r *Repository) Find(ctx context.Context, customerID, orderID uuid.UUID) (order.Order, error) {
-	return found(r.queries.FindOrder(ctx, sqlcgen.FindOrderParams{ID: orderID, CustomerID: customerID}))
+	return orderOrNotFound(r.queries.FindOrder(ctx, sqlcgen.FindOrderParams{ID: orderID, CustomerID: customerID}))
 }
 
 // FindByKey returns the order the customer booked with the key.
 func (r *Repository) FindByKey(ctx context.Context, customerID uuid.UUID, key string) (order.Order, error) {
-	return found(r.queries.FindOrderByKey(ctx,
+	return orderOrNotFound(r.queries.FindOrderByKey(ctx,
 		sqlcgen.FindOrderByKeyParams{CustomerID: customerID, IdempotencyKey: key}))
 }
 
-// found turns the outcome of a query for one order into the Repository's terms.
-func found(row sqlcgen.Order, err error) (order.Order, error) {
+// orderOrNotFound turns the outcome of a query for one order into the Repository's terms.
+func orderOrNotFound(row sqlcgen.Order, err error) (order.Order, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order.Order{}, order.ErrNotFound
 	}

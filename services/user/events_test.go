@@ -10,18 +10,8 @@ import (
 	"uuid"
 
 	"github.com/sboy99/logigo/contracts/events"
+	"github.com/sboy99/logigo/platform/servicetest"
 )
-
-// errorLines returns the service's log entries at error level.
-func (s service) errorLines() []string {
-	var lines []string
-	for line := range strings.Lines(s.logs.String()) {
-		if strings.Contains(line, `"level":"ERROR"`) {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
 
 func TestARegistrationDeliveredAgainChangesNothing(t *testing.T) {
 	first := newService(t)
@@ -40,7 +30,7 @@ func TestARegistrationDeliveredAgainChangesNothing(t *testing.T) {
 	if got := readProfile(t, restarted.profileOf(t, event.UserID)); got != created {
 		t.Errorf("profile = %+v, want it unchanged: %+v", got, created)
 	}
-	if lines := restarted.errorLines(); len(lines) != 0 {
+	if lines := restarted.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -58,7 +48,7 @@ func TestCopiesOfARegistrationHandledAtOnceReportNoError(t *testing.T) {
 	if got := readProfile(t, s.profileOf(t, event.UserID)); got.Email != "ada@example.com" {
 		t.Errorf("profile = %+v, want ada@example.com", got)
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -99,10 +89,10 @@ func TestAnUnusableRegistrationCreatesNoProfileAndIsLogged(t *testing.T) {
 			s.publish(t, "event-1", []byte(test.payload))
 			s.close(t)
 
-			if got := s.profileOf(t, event.UserID); got.status != http.StatusNotFound {
-				t.Errorf("response = %d %s, want 404", got.status, got.body)
+			if got := s.profileOf(t, event.UserID); got.Status != http.StatusNotFound {
+				t.Errorf("response = %d %s, want 404", got.Status, got.Body)
 			}
-			logs := strings.Join(s.errorLines(), "")
+			logs := strings.Join(s.logs.ErrorLines(), "")
 			for _, want := range []string{`"event_id":"event-1"`, test.logged} {
 				if !strings.Contains(logs, want) {
 					t.Errorf("errors = %s, want %s", logs, want)
@@ -120,7 +110,7 @@ func TestAFailedCreationIsLoggedWithTheEventID(t *testing.T) {
 	s.publishEvent(t, event)
 	s.close(t)
 
-	logs := strings.Join(s.errorLines(), "")
+	logs := strings.Join(s.logs.ErrorLines(), "")
 	for _, want := range []string{`"event_id":"` + event.EventID.String() + `"`, "create profile"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("errors = %s, want %s", logs, want)
@@ -146,10 +136,10 @@ func TestAStuckDatabaseDoesNotHoldADeliveryForEver(t *testing.T) {
 	s.publishEvent(t, event)
 	s.close(t)
 
-	if waited := time.Since(started); waited > deliveryTimeout/2 {
+	if waited := time.Since(started); waited > servicetest.DeliveryTimeout/2 {
 		t.Errorf("the delivery took %v, want it bounded", waited)
 	}
-	logs := strings.Join(s.errorLines(), "")
+	logs := strings.Join(s.logs.ErrorLines(), "")
 	for _, want := range []string{`"event_id":"` + event.EventID.String() + `"`, "context deadline exceeded"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("errors = %s, want %s", logs, want)
