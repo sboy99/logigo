@@ -101,9 +101,9 @@ func (b *logBuffer) String() string {
 type service struct {
 	url     string
 	handler http.Handler
-	db   *pgxpool.Pool
-	logs *logBuffer
-	bus  *membus.Bus
+	db      *pgxpool.Pool
+	logs    *logBuffer
+	bus     *membus.Bus
 	// key is what the service signs tokens with.
 	key ed25519.PrivateKey
 }
