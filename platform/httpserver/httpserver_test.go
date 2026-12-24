@@ -263,3 +263,26 @@ func TestShutdownTimeoutClosesConnectionAndReturnsError(t *testing.T) {
 		t.Errorf("reply = %+v, want a closed connection", got)
 	}
 }
+
+func TestUnknownPathsAndWrongMethodsAnswerInTheEnvelope(t *testing.T) {
+	base := startServer(t, httpserver.NewRouter())
+
+	tests := []struct {
+		method, path, allow, want string
+		status                    int
+	}{
+		{http.MethodGet, "/nope", "", `{"success":false,"data":null,"error":"not found"}`, http.StatusNotFound},
+		{http.MethodPost, "/healthz", "GET", `{"success":false,"data":null,"error":"method not allowed"}`,
+			http.StatusMethodNotAllowed},
+	}
+	for _, test := range tests {
+		res, body := send(t, test.method, base+test.path)
+
+		if res.StatusCode != test.status || body != test.want+"\n" {
+			t.Errorf("%s %s = %d %q, want %d %s", test.method, test.path, res.StatusCode, body, test.status, test.want)
+		}
+		if got := res.Header.Get("Allow"); got != test.allow {
+			t.Errorf("%s %s: Allow = %q, want %q", test.method, test.path, got, test.allow)
+		}
+	}
+}
