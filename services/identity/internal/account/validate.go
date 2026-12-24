@@ -22,17 +22,17 @@ var (
 	ErrInvalidPassword = errors.New("password must be 8 to 128 characters")
 )
 
-// checkCredentials returns the normalised email, or what is unacceptable about
-// the input.
-func checkCredentials(email, password string) (string, error) {
-	email = normaliseEmail(email)
-	if err := checkEmail(email); err != nil {
-		return "", err
+// checked returns the credentials with the email normalised, or what is
+// unacceptable about them.
+func (c Credentials) checked() (Credentials, error) {
+	c.Email = normaliseEmail(c.Email)
+	if err := checkEmail(c.Email); err != nil {
+		return Credentials{}, err
 	}
-	if err := checkPassword(password); err != nil {
-		return "", err
+	if err := checkPassword(c.Password); err != nil {
+		return Credentials{}, err
 	}
-	return email, nil
+	return c, nil
 }
 
 // normaliseEmail returns the form an email is checked, stored and looked up in.

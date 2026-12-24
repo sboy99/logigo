@@ -25,6 +25,12 @@ type Account struct {
 	PasswordHash string
 }
 
+// Credentials are what a person registers and logs in with.
+type Credentials struct {
+	Email    string
+	Password string
+}
+
 // Store keeps accounts.
 type Store interface {
 	// Create saves a new account. It returns ErrEmailTaken if the email belongs

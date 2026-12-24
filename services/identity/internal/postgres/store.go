@@ -47,19 +47,18 @@ func (s *Store) Create(ctx context.Context, created account.Account) error {
 
 // FindByEmail returns the account with the email.
 func (s *Store) FindByEmail(ctx context.Context, email string) (account.Account, error) {
-	row, err := s.queries.FindAccountByEmail(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return account.Account{}, account.ErrNotFound
-	}
-	if err != nil {
-		return account.Account{}, err
-	}
-	return account.Account{ID: row.ID, Email: row.Email, PasswordHash: row.PasswordHash}, nil
+	return found(s.queries.FindAccountByEmail(ctx, email))
 }
 
 // FindByID returns the account with the id.
 func (s *Store) FindByID(ctx context.Context, id uuid.UUID) (account.Account, error) {
 	row, err := s.queries.FindAccountByID(ctx, id)
+	return found(sqlcgen.FindAccountByEmailRow(row), err)
+}
+
+// found turns the outcome of a query for one account into the Store's terms.
+// The queries select the same columns, so their rows convert to one another.
+func found(row sqlcgen.FindAccountByEmailRow, err error) (account.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return account.Account{}, account.ErrNotFound
 	}
