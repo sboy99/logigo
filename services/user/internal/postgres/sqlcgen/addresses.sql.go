@@ -54,6 +54,24 @@ func (q *Queries) CreateAddress(ctx context.Context, arg CreateAddressParams) er
 	return err
 }
 
+const deleteAddress = `-- name: DeleteAddress :execrows
+DELETE FROM addresses
+WHERE id = $1 AND user_id = $2
+`
+
+type DeleteAddressParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteAddress(ctx context.Context, arg DeleteAddressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAddress, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findAddress = `-- name: FindAddress :one
 SELECT id, label, line1, line2, city, postal_code, country_code
 FROM addresses
@@ -149,4 +167,38 @@ func (q *Queries) LockProfile(ctx context.Context, userID uuid.UUID) (uuid.UUID,
 	var user_id uuid.UUID
 	err := row.Scan(&user_id)
 	return user_id, err
+}
+
+const updateAddress = `-- name: UpdateAddress :execrows
+UPDATE addresses
+SET label = $3, line1 = $4, line2 = $5, city = $6, postal_code = $7, country_code = $8
+WHERE id = $1 AND user_id = $2
+`
+
+type UpdateAddressParams struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Label       string
+	Line1       string
+	Line2       string
+	City        string
+	PostalCode  string
+	CountryCode string
+}
+
+func (q *Queries) UpdateAddress(ctx context.Context, arg UpdateAddressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateAddress,
+		arg.ID,
+		arg.UserID,
+		arg.Label,
+		arg.Line1,
+		arg.Line2,
+		arg.City,
+		arg.PostalCode,
+		arg.CountryCode,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

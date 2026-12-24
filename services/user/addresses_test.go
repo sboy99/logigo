@@ -247,15 +247,116 @@ func TestACustomerSeesOnlyTheirOwnAddresses(t *testing.T) {
 		"another's": saved.ID, "unknown": uuid.NewV7().String(), "not a UUID": "home",
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := s.as(t, bob, http.MethodGet, "/addresses/"+id, "")
-
-			wantRefusal(t, got, http.StatusNotFound, "address not found")
+			path := "/addresses/" + id
+			for method, body := range map[string]string{
+				http.MethodGet: "", http.MethodPut: office, http.MethodDelete: "",
+			} {
+				wantRefusal(t, s.as(t, bob, method, path, body), http.StatusNotFound, "address not found")
+			}
 		})
 	}
 	listed := s.as(t, bob, http.MethodGet, "/addresses", "")
 	if len(readData[[]address](t, listed, http.StatusOK)) != 0 {
 		t.Errorf("listed = %s, want none of another's", listed.Data)
 	}
+	kept := readData[address](t, s.as(t, ada, http.MethodGet, "/addresses/"+saved.ID, ""), http.StatusOK)
+	if kept != saved {
+		t.Errorf("kept = %+v, want it unchanged as %+v", kept, saved)
+	}
+}
+
+const office = `{"label":"Office","line1":"5 Camac Street","city":"Kolkata",` +
+	`"postal_code":"700017","country_code":"IN"}`
+
+func TestAnEditedAddressIsReturnedAndSeenAgain(t *testing.T) {
+	s := newService(t)
+	ada := s.register(t)
+	first := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	second := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+
+	edited := readData[address](t, s.as(t, ada, http.MethodPut, "/addresses/"+first.ID, office), http.StatusOK)
+
+	// The whole address is replaced, so the second line that was left out goes.
+	want := address{ID: first.ID, Label: "Office", Line1: "5 Camac Street",
+		City: "Kolkata", PostalCode: "700017", CountryCode: "IN"}
+	if edited != want {
+		t.Errorf("edited = %+v, want %+v", edited, want)
+	}
+	viewed := readData[address](t, s.as(t, ada, http.MethodGet, "/addresses/"+first.ID, ""), http.StatusOK)
+	if viewed != want {
+		t.Errorf("viewed = %+v, want %+v", viewed, want)
+	}
+	// It keeps its place, and the other address is as it was.
+	listed := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	if !slices.Equal(listed, []address{want, second}) {
+		t.Errorf("listed = %+v, want %+v then %+v", listed, want, second)
+	}
+}
+
+func TestADeletedAddressIsGone(t *testing.T) {
+	s := newService(t)
+	ada := s.register(t)
+	doomed := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	kept := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", office), http.StatusCreated)
+
+	deleted := s.as(t, ada, http.MethodDelete, "/addresses/"+doomed.ID, "")
+
+	if deleted.status != http.StatusOK || !deleted.Success || string(deleted.Data) != "null" {
+		t.Errorf("response = %d %s, want a 200 success with no data", deleted.status, deleted.body)
+	}
+	path := "/addresses/" + doomed.ID
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		wantRefusal(t, s.as(t, ada, method, path, ""), http.StatusNotFound, "address not found")
+	}
+	wantRefusal(t, s.as(t, ada, http.MethodPut, path, home), http.StatusNotFound, "address not found")
+	listed := readData[[]address](t, s.as(t, ada, http.MethodGet, "/addresses", ""), http.StatusOK)
+	if !slices.Equal(listed, []address{kept}) {
+		t.Errorf("listed = %+v, want only %+v", listed, kept)
+	}
+}
+
+func TestAnEditFollowsTheRulesOfAdding(t *testing.T) {
+	s := newService(t)
+	ada := s.register(t)
+	saved := readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	path := "/addresses/" + saved.ID
+
+	tests := map[string]struct{ body, message string }{
+		"blank label":  {addressWith(t, "label", "  "), "label must not be empty"},
+		"long city":    {addressWith(t, "city", strings.Repeat("a", 101)), "city must be at most 100 characters"},
+		"country code": {addressWith(t, "country_code", "IND"), "country_code must be two letters"},
+		"not JSON":     {"{", "body must be a JSON object with an address's fields as strings"},
+		"too large":    {addressWith(t, "line1", strings.Repeat("a", 9000)), "body is too large"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			wantRefusal(t, s.as(t, ada, http.MethodPut, path, test.body), http.StatusBadRequest, test.message)
+		})
+	}
+	viewed := readData[address](t, s.as(t, ada, http.MethodGet, path, ""), http.StatusOK)
+	if viewed != saved {
+		t.Errorf("viewed = %+v, want it unchanged as %+v", viewed, saved)
+	}
+
+	trimmed := readData[address](t,
+		s.as(t, ada, http.MethodPut, path, addressWith(t, "country_code", " gb ")), http.StatusOK)
+	if trimmed.CountryCode != "GB" {
+		t.Errorf("country_code = %q, want GB", trimmed.CountryCode)
+	}
+}
+
+func TestDeletingAnAddressFreesAPlaceUnderTheLimit(t *testing.T) {
+	s := newService(t)
+	ada := s.register(t)
+	var saved address
+	for range 20 {
+		saved = readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	}
+
+	readData[any](t, s.as(t, ada, http.MethodDelete, "/addresses/"+saved.ID, ""), http.StatusOK)
+
+	readData[address](t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusCreated)
+	wantRefusal(t, s.as(t, ada, http.MethodPost, "/addresses", home), http.StatusConflict, addressLimitMessage)
 }
 
 const addressLimitMessage = "you can save at most 20 addresses"
@@ -328,9 +429,11 @@ func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 }
 
 var addressRequests = map[string]struct{ method, path, body string }{
-	"add":  {http.MethodPost, "/addresses", home},
-	"list": {http.MethodGet, "/addresses", ""},
-	"view": {http.MethodGet, "/addresses/01890000-0000-7000-8000-000000000000", ""},
+	"add":    {http.MethodPost, "/addresses", home},
+	"list":   {http.MethodGet, "/addresses", ""},
+	"view":   {http.MethodGet, "/addresses/01890000-0000-7000-8000-000000000000", ""},
+	"edit":   {http.MethodPut, "/addresses/01890000-0000-7000-8000-000000000000", home},
+	"delete": {http.MethodDelete, "/addresses/01890000-0000-7000-8000-000000000000", ""},
 }
 
 func TestAddressesRefuseEveryTokenButAValidOne(t *testing.T) {

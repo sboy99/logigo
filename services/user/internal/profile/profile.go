@@ -44,4 +44,10 @@ type Repository interface {
 	// FindAddress returns the user's address with the id, or ErrAddressNotFound,
 	// also when the id is another user's.
 	FindAddress(ctx context.Context, userID, addressID uuid.UUID) (Address, error)
+	// UpdateAddress replaces the fields of the user's address that has address's
+	// id. It returns ErrAddressNotFound, also when the id is another user's.
+	UpdateAddress(ctx context.Context, userID uuid.UUID, address Address) error
+	// DeleteAddress removes the user's address with the id. It returns
+	// ErrAddressNotFound, also when the id is another user's.
+	DeleteAddress(ctx context.Context, userID, addressID uuid.UUID) error
 }
