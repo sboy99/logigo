@@ -13,8 +13,9 @@ import (
 	"github.com/sboy99/logigo/services/orders"
 )
 
-func TestAnUnusablePaymentChangesNothingAndIsLogged(t *testing.T) {
-	topics := []string{events.PaymentSucceededTopic, events.PaymentFailedTopic}
+func TestAnUnusableEventChangesNothingAndIsLogged(t *testing.T) {
+	topics := []string{events.PaymentSucceededTopic, events.PaymentFailedTopic,
+		events.ShipmentAssignedTopic, events.ShipmentDeliveredTopic, events.ShipmentFailedTopic}
 	// ORDER stands for the booked order's id.
 	tests := map[string]struct{ payload, logged string }{
 		"not JSON": {`{`, "unreadable payload"},

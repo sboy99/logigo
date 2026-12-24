@@ -7,14 +7,19 @@ type Event string
 
 // The events Orders reacts to.
 const (
-	EventPaymentSucceeded Event = "payment.succeeded"
-	EventPaymentFailed    Event = "payment.failed"
+	EventPaymentSucceeded  Event = "payment.succeeded"
+	EventPaymentFailed     Event = "payment.failed"
+	EventShipmentAssigned  Event = "shipment.assigned"
+	EventShipmentDelivered Event = "shipment.delivered"
+	EventShipmentFailed    Event = "shipment.failed"
 )
 
 // The statuses an order moves to.
 const (
 	StatusPaid      Status = "paid"
 	StatusCancelled Status = "cancelled"
+	StatusAssigned  Status = "assigned"
+	StatusDelivered Status = "delivered"
 )
 
 // change is an event arriving at an order in a status.
@@ -25,8 +30,11 @@ type change struct {
 
 // transitions holds every change that is allowed and the status it leads to.
 var transitions = map[change]Status{
-	{StatusPending, EventPaymentSucceeded}: StatusPaid,
-	{StatusPending, EventPaymentFailed}:    StatusCancelled,
+	{StatusPending, EventPaymentSucceeded}:   StatusPaid,
+	{StatusPending, EventPaymentFailed}:      StatusCancelled,
+	{StatusPaid, EventShipmentAssigned}:      StatusAssigned,
+	{StatusAssigned, EventShipmentDelivered}: StatusDelivered,
+	{StatusPaid, EventShipmentFailed}:        StatusCancelled,
 }
 
 // NotAllowedError reports an event that cannot happen to an order in its status.

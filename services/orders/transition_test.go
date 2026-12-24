@@ -1,6 +1,7 @@
 package orders_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"uuid"
@@ -10,10 +11,10 @@ import (
 
 // restarted builds Orders again on the same database, with a bus that is still
 // open, so that a test can publish after waiting for the deliveries before.
-func (s service) restarted(t *testing.T) service {
+func (s service) restarted(t *testing.T, options ...membus.Option) service {
 	t.Helper()
 
-	again := serveOn(t, s.db, s.key, s.addresses)
+	again := serveOn(t, s.db, s.key, s.addresses, options...)
 	again.addresses = s.addresses
 	return again
 }
@@ -33,44 +34,88 @@ func (s service) wantLogged(t *testing.T, parts ...string) {
 	}
 }
 
-func TestAChangeThatIsNotAllowedIsRefused(t *testing.T) {
-	type outcome struct {
-		publish func(t *testing.T, s service, orderID string) (eventID string)
-		status  string
-	}
-	succeeded := outcome{status: "paid", publish: func(t *testing.T, s service, orderID string) string {
+// arrivals publishes each event Orders reacts to about an order, and returns the
+// event's id.
+var arrivals = map[string]func(t *testing.T, s service, orderID string) string{
+	"payment.succeeded": func(t *testing.T, s service, orderID string) string {
 		event := paymentSucceeded(orderID)
 		s.succeed(t, event)
 		return event.EventID.String()
-	}}
-	failed := outcome{status: "cancelled", publish: func(t *testing.T, s service, orderID string) string {
+	},
+	"payment.failed": func(t *testing.T, s service, orderID string) string {
 		event := paymentFailed(orderID)
 		s.fail(t, event)
 		return event.EventID.String()
-	}}
-	tests := map[string]struct{ first, then outcome }{
-		"a payment fails on a paid order":         {succeeded, failed},
-		"a payment succeeds on a cancelled order": {failed, succeeded},
+	},
+	"shipment.assigned": func(t *testing.T, s service, orderID string) string {
+		event := shipmentAssigned(orderID)
+		s.assign(t, event)
+		return event.EventID.String()
+	},
+	"shipment.delivered": func(t *testing.T, s service, orderID string) string {
+		event := shipmentDelivered(orderID)
+		s.deliver(t, event)
+		return event.EventID.String()
+	},
+	"shipment.failed": func(t *testing.T, s service, orderID string) string {
+		event := shipmentFailed(orderID)
+		s.failShipment(t, event)
+		return event.EventID.String()
+	},
+}
+
+// Every event arriving at an order with every history. It moves the order as the
+// spec's table says, or is a duplicate of one that has, or is refused.
+func TestOnlyTheAllowedChangesMoveAnOrder(t *testing.T) {
+	histories := map[string]struct {
+		applied []string
+		status  string
+		// moves holds the events that are allowed now and where they lead.
+		moves map[string]string
+	}{
+		"a new order": {nil, "pending",
+			map[string]string{"payment.succeeded": "paid", "payment.failed": "cancelled"}},
+		"a paid order": {[]string{"payment.succeeded"}, "paid",
+			map[string]string{"shipment.assigned": "assigned", "shipment.failed": "cancelled"}},
+		"an assigned order": {[]string{"payment.succeeded", "shipment.assigned"}, "assigned",
+			map[string]string{"shipment.delivered": "delivered"}},
+		"a delivered order": {
+			[]string{"payment.succeeded", "shipment.assigned", "shipment.delivered"}, "delivered", nil},
+		"an order whose payment failed": {[]string{"payment.failed"}, "cancelled", nil},
+		"an order that found no driver": {
+			[]string{"payment.succeeded", "shipment.failed"}, "cancelled", nil},
 	}
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			s := newService(t)
-			userID, booked := s.bookedOrder(t)
-			test.first.publish(t, s, booked.ID)
-			s.close(t)
-			later := s.restarted(t)
+	for name, history := range histories {
+		for event, publish := range arrivals {
+			t.Run(event+" for "+name, func(t *testing.T) {
+				s := newService(t)
+				userID, booked := s.bookedOrder(t)
+				for _, earlier := range history.applied {
+					s = s.after(t, func(s service) { arrivals[earlier](t, s, booked.ID) })
+				}
+				next, allowed := history.moves[event]
+				duplicate := slices.Contains(history.applied, event)
 
-			eventID := test.then.publish(t, later, booked.ID)
-			paid := later.paidOrders(t)
+				eventID := publish(t, s, booked.ID)
+				paid := s.paidOrders(t)
 
-			if status := later.view(t, userID, booked.ID).Status; status != test.first.status {
-				t.Errorf("status = %q, want it still %s", status, test.first.status)
-			}
-			if len(paid) != 0 {
-				t.Errorf("published order.paid %+v, want none", paid)
-			}
-			later.wantLogged(t, `"event_id":"`+eventID+`"`, "not allowed")
-		})
+				want := history.status
+				if allowed {
+					want = next
+				}
+				if status := s.view(t, userID, booked.ID).Status; status != want {
+					t.Errorf("status = %q, want %s", status, want)
+				}
+				if announced := allowed && next == "paid"; announced != (len(paid) == 1) || len(paid) > 1 {
+					t.Errorf("published order.paid %+v, want one: %t", paid, announced)
+				}
+				if !allowed && !duplicate {
+					s.wantLogged(t, `"event_id":"`+eventID+`"`, "not allowed")
+				} else if lines := s.errorLines(); len(lines) != 0 {
+					t.Errorf("errors = %v, want none", lines)
+				}
+			})
+		}
 	}
 }
 
@@ -128,6 +173,28 @@ func TestEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
 	}
 	if lines := s.errorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
+	}
+}
+
+func TestShipmentEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
+	s := newService(t)
+	userID, booked := s.bookedOrder(t)
+	s = s.after(t, func(s service) { s.succeed(t, paymentSucceeded(booked.ID)) })
+
+	for _, step := range []struct{ event, status string }{
+		{"shipment.assigned", "assigned"},
+		{"shipment.delivered", "delivered"},
+	} {
+		twice := s.restarted(t, membus.DuplicateEvery(1))
+		arrivals[step.event](t, twice, booked.ID)
+		twice.close(t)
+
+		if status := twice.view(t, userID, booked.ID).Status; status != step.status {
+			t.Errorf("status = %q, want %s", status, step.status)
+		}
+		if lines := twice.errorLines(); len(lines) != 0 {
+			t.Errorf("errors = %v, want none", lines)
+		}
 	}
 }
 
