@@ -24,7 +24,7 @@ const (
 )
 
 // Config holds the settings every program reads once at startup. A program reads
-// its services' settings itself, with Require.
+// its services' settings itself, with Require and Optional.
 type Config struct {
 	ListenAddr      string
 	LogLevel        slog.Level
@@ -35,15 +35,15 @@ type Config struct {
 // variable set to an invalid value, including an empty one, is an error naming
 // it.
 func Load() (Config, error) {
-	listenAddr, err := load(listenAddrVar, defaultListenAddr, parseListenAddr)
+	listenAddr, err := Optional(listenAddrVar, defaultListenAddr, parseListenAddr)
 	if err != nil {
 		return Config{}, err
 	}
-	logLevel, err := load(logLevelVar, defaultLogLevel, parseLogLevel)
+	logLevel, err := Optional(logLevelVar, defaultLogLevel, parseLogLevel)
 	if err != nil {
 		return Config{}, err
 	}
-	shutdownTimeout, err := load(shutdownTimeoutVar, defaultShutdownTimeout, parseShutdownTimeout)
+	shutdownTimeout, err := Optional(shutdownTimeoutVar, defaultShutdownTimeout, parseShutdownTimeout)
 	if err != nil {
 		return Config{}, err
 	}
@@ -70,8 +70,10 @@ func Require[T any](name string, parse func(string) (T, error)) (T, error) {
 	return value, nil
 }
 
-// load parses the variable called name, or returns fallback if it is not set.
-func load[T any](name string, fallback T, parse func(string) (T, error)) (T, error) {
+// Optional parses the variable called name, or returns fallback if it is not set.
+// A value parse refuses, including an empty one, is an error naming it that
+// quotes parse's.
+func Optional[T any](name string, fallback T, parse func(string) (T, error)) (T, error) {
 	text, ok := os.LookupEnv(name)
 	if !ok {
 		return fallback, nil

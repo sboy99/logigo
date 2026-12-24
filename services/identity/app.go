@@ -7,16 +7,13 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-	"github.com/pressly/goose/v3/lock"
 
 	"github.com/sboy99/logigo/platform/messaging"
+	"github.com/sboy99/logigo/platform/migrate"
 	"github.com/sboy99/logigo/services/identity/internal/account"
 	"github.com/sboy99/logigo/services/identity/internal/httpapi"
 	"github.com/sboy99/logigo/services/identity/internal/postgres"
@@ -52,7 +49,7 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 	if len(deps.SigningKey) != ed25519.PrivateKeySize {
 		return nil, errors.New("the signing key is not an Ed25519 private key")
 	}
-	if err := migrate(ctx, deps.DB, deps.Logger); err != nil {
+	if err := migrate.Up(ctx, deps.DB, migrations, deps.Logger); err != nil {
 		return nil, fmt.Errorf("migrate the identity database: %w", err)
 	}
 	accountProducer := producer.New(deps.Publisher, deps.Logger)
@@ -63,30 +60,4 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 // Routes adds Identity's HTTP routes to router.
 func (a *App) Routes(router chi.Router) {
 	a.handler.Routes(router)
-}
-
-// migrate applies the migrations the database does not have yet.
-func migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
-	files, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		return err
-	}
-	// Copies of the program starting together take turns.
-	locker, err := lock.NewPostgresSessionLocker()
-	if err != nil {
-		return err
-	}
-	// Closing db leaves the pool open.
-	db := stdlib.OpenDBFromPool(pool)
-	defer db.Close()
-
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, files,
-		goose.WithSessionLocker(locker),
-		goose.WithDisableGlobalRegistry(true),
-		goose.WithSlog(logger))
-	if err != nil {
-		return err
-	}
-	_, err = provider.Up(ctx)
-	return err
 }

@@ -26,7 +26,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 	found, err := h.accounts.Login(r.Context(), credentials)
 	if err != nil {
-		h.refuse(w, r, "login failed", err)
+		h.errors.Refuse(w, r, "login failed", err)
 		return
 	}
 
@@ -39,7 +39,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 	}).SignedString(h.signingKey)
 	if err != nil {
-		h.fail(w, r, "sign token failed", err)
+		h.errors.Fail(w, r, "sign token failed", err)
 		return
 	}
 	httpserver.WriteData(w, http.StatusOK, tokenBody{Token: token, ExpiresAt: expiresAt})

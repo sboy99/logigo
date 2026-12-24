@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 
 	"github.com/sboy99/logigo/platform/config"
 )
@@ -13,6 +14,14 @@ const (
 	identityDatabaseURLVar = "IDENTITY_DATABASE_URL"
 	// identitySigningKeyVar holds a secret too.
 	identitySigningKeyVar = "IDENTITY_SIGNING_KEY"
+	// userDatabaseURLVar holds a secret, as identityDatabaseURLVar does.
+	userDatabaseURLVar = "USER_DATABASE_URL"
+
+	// duplicateEveryVar is how often the bus delivers an event twice.
+	duplicateEveryVar = "EVENT_DUPLICATE_EVERY"
+	// defaultDuplicateEvery is above 0 so that duplicates happen during normal
+	// development.
+	defaultDuplicateEvery = 2
 )
 
 // settings is everything this program reads from the environment.
@@ -21,6 +30,8 @@ type settings struct {
 
 	identityDatabaseURL string
 	identitySigningKey  ed25519.PrivateKey
+	userDatabaseURL     string
+	duplicateEvery      int
 }
 
 // loadSettings reads the shared settings and those of each service. A missing or
@@ -30,7 +41,7 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	databaseURL, err := config.Require(identityDatabaseURLVar, asText)
+	identityURL, err := config.Require(identityDatabaseURLVar, asText)
 	if err != nil {
 		return settings{}, err
 	}
@@ -38,7 +49,30 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	return settings{Config: shared, identityDatabaseURL: databaseURL, identitySigningKey: signingKey}, nil
+	userURL, err := config.Require(userDatabaseURLVar, asText)
+	if err != nil {
+		return settings{}, err
+	}
+	duplicateEvery, err := config.Optional(duplicateEveryVar, defaultDuplicateEvery, parseDuplicateEvery)
+	if err != nil {
+		return settings{}, err
+	}
+	return settings{
+		Config:              shared,
+		identityDatabaseURL: identityURL,
+		identitySigningKey:  signingKey,
+		userDatabaseURL:     userURL,
+		duplicateEvery:      duplicateEvery,
+	}, nil
+}
+
+// parseDuplicateEvery returns how often to duplicate an event, 0 for never.
+func parseDuplicateEvery(text string) (int, error) {
+	every, err := strconv.Atoi(text)
+	if err != nil || every < 0 {
+		return 0, fmt.Errorf("%q is not a whole number of 0 or more", text)
+	}
+	return every, nil
 }
 
 // asText takes a value as it is, for one that is checked where it is used.

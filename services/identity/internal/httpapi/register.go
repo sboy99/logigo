@@ -15,7 +15,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 
 	created, err := h.accounts.Register(r.Context(), credentials)
 	if err != nil {
-		h.refuse(w, r, "register failed", err)
+		h.errors.Refuse(w, r, "register failed", err)
 		return
 	}
 	httpserver.WriteData(w, http.StatusCreated, accountBody{ID: created.ID.String(), Email: created.Email})

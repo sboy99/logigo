@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"log"
 	"log/slog"
@@ -20,11 +21,13 @@ import (
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
+	"github.com/sboy99/logigo/services/user"
 )
 
 const (
 	serviceName  = "all"
 	identityName = "identity"
+	userName     = "user"
 
 	// startupTimeout bounds reaching the databases and migrating them.
 	startupTimeout = 30 * time.Second
@@ -62,11 +65,21 @@ func run(cfg settings, logger *slog.Logger) error {
 		return fmt.Errorf("invalid %s: %w", identityDatabaseURLVar, err)
 	}
 	defer identityDB.Close()
+	userDB, err := pgxpool.New(ctx, cfg.userDatabaseURL)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", userDatabaseURLVar, err)
+	}
+	defer userDB.Close()
 
-	bus := membus.New(logger)
+	bus := membus.New(logger, membus.DuplicateEvery(cfg.duplicateEvery))
 	router := httpserver.NewRouter(logger)
 	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
 		return fmt.Errorf("start %s: %w", identityName, err)
+	}
+	// User subscribes here, before the server listens, so it misses no
+	// registration.
+	if err := addUser(ctx, router, cfg, userDB, bus); err != nil {
+		return fmt.Errorf("start %s: %w", userName, err)
 	}
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
@@ -95,6 +108,26 @@ func addIdentity(ctx context.Context, router chi.Router, cfg settings,
 		Publisher:  publisher,
 		Logger:     logging.New(os.Stdout, identityName, cfg.LogLevel),
 		SigningKey: cfg.identitySigningKey,
+	})
+	if err != nil {
+		return err
+	}
+	app.Routes(router)
+	return nil
+}
+
+// addUser starts the User service and adds its routes to router.
+func addUser(ctx context.Context, router chi.Router, cfg settings,
+	db *pgxpool.Pool, subscriber messaging.Subscriber) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+
+	app, err := user.New(ctx, user.Deps{
+		DB:         db,
+		Subscriber: subscriber,
+		Logger:     logging.New(os.Stdout, userName, cfg.LogLevel),
+		// User verifies tokens and must never be able to sign them.
+		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
 	})
 	if err != nil {
 		return err

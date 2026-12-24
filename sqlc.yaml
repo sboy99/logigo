@@ -16,3 +16,22 @@ sql:
             go_type:
               import: uuid
               type: UUID
+  - name: user
+    engine: postgresql
+    schema: services/user/migrations
+    queries: services/user/internal/postgres/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: services/user/internal/postgres/sqlcgen
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        overrides:
+          - db_type: uuid
+            go_type:
+              import: uuid
+              type: UUID
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time
