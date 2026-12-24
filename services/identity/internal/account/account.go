@@ -35,3 +35,10 @@ type Store interface {
 	// FindByID returns the account with the id, or ErrNotFound.
 	FindByID(ctx context.Context, id uuid.UUID) (Account, error)
 }
+
+// Announcer tells the rest of the system what happens to accounts.
+type Announcer interface {
+	// Registered announces a saved account. It returns nothing because the
+	// registration stands either way: reporting a failure is the Announcer's job.
+	Registered(ctx context.Context, account Account)
+}

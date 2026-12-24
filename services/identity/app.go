@@ -16,7 +16,9 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
+	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/services/identity/internal/account"
+	"github.com/sboy99/logigo/services/identity/internal/announce"
 	"github.com/sboy99/logigo/services/identity/internal/httpapi"
 	"github.com/sboy99/logigo/services/identity/internal/postgres"
 )
@@ -27,8 +29,10 @@ var migrations embed.FS
 // Deps is what Identity needs from the program that runs it.
 type Deps struct {
 	// DB is a pool on Identity's own database. The caller closes it.
-	DB     *pgxpool.Pool
-	Logger *slog.Logger
+	DB *pgxpool.Pool
+	// Publisher receives Identity's events.
+	Publisher messaging.Publisher
+	Logger    *slog.Logger
 	// SigningKey signs login tokens. Its public key verifies them.
 	SigningKey ed25519.PrivateKey
 }
@@ -51,7 +55,8 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 	if err := migrate(ctx, deps.DB, deps.Logger); err != nil {
 		return nil, fmt.Errorf("migrate the identity database: %w", err)
 	}
-	accounts := account.NewService(postgres.NewStore(deps.DB))
+	announcer := announce.New(deps.Publisher, deps.Logger)
+	accounts := account.NewService(postgres.NewStore(deps.DB), announcer)
 	return &App{handler: httpapi.NewHandler(accounts, deps.SigningKey, deps.Logger)}, nil
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sboy99/logigo/platform/httpserver"
+	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
 )
 
@@ -101,6 +102,7 @@ type service struct {
 	url  string
 	db   *pgxpool.Pool
 	logs *logBuffer
+	bus  *membus.Bus
 	// key is what the service signs tokens with.
 	key ed25519.PrivateKey
 }
@@ -117,10 +119,13 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	t.Helper()
 
 	logs := &logBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	bus := membus.New(logger)
 	key := newSigningKey(t)
 	app, err := identity.New(t.Context(), identity.Deps{
 		DB:         db,
-		Logger:     slog.New(slog.NewJSONHandler(logs, nil)),
+		Publisher:  bus,
+		Logger:     logger,
 		SigningKey: key,
 	})
 	if err != nil {
@@ -132,7 +137,7 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return service{url: server.URL, db: db, logs: logs, key: key}
+	return service{url: server.URL, db: db, logs: logs, bus: bus, key: key}
 }
 
 func newSigningKey(t *testing.T) ed25519.PrivateKey {
