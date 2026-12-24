@@ -90,6 +90,7 @@ delivery/
 │   ├── config/
 │   ├── logging/
 │   ├── httpserver/
+│   ├── migrate/            # applies a service's embedded migrations
 │   ├── auth/               # verifies login tokens with the public key
 │   └── messaging/
 │       ├── messaging.go    # Publisher and Subscriber interfaces
