@@ -3,8 +3,6 @@ package producer
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"time"
 	"uuid"
@@ -30,23 +28,13 @@ func New(publisher messaging.Publisher, logger *slog.Logger) *Producer {
 // Registered publishes user.registered. A failure loses the event and is only
 // logged.
 func (p *Producer) Registered(ctx context.Context, registered account.Account) {
-	if err := p.publishRegistered(ctx, registered); err != nil {
-		p.logger.ErrorContext(ctx, "user.registered not published",
-			"user_id", registered.ID.String(), "error", err)
-	}
-}
-
-func (p *Producer) publishRegistered(ctx context.Context, registered account.Account) error {
 	eventID := uuid.NewV7()
-	payload, err := json.Marshal(events.UserRegistered{
-		Version:    events.UserRegisteredVersion,
-		EventID:    eventID,
-		UserID:     registered.ID,
-		Email:      registered.Email,
-		OccurredAt: time.Now().UTC(),
-	})
-	if err != nil {
-		return fmt.Errorf("encode: %w", err)
-	}
-	return p.publisher.Publish(ctx, events.UserRegisteredTopic, eventID.String(), payload)
+	messaging.PublishJSON(ctx, p.publisher, p.logger, events.UserRegisteredTopic, eventID.String(),
+		events.UserRegistered{
+			Version:    events.UserRegisteredVersion,
+			EventID:    eventID,
+			UserID:     registered.ID,
+			Email:      registered.Email,
+			OccurredAt: time.Now().UTC(),
+		}, slog.String("user_id", registered.ID.String()))
 }

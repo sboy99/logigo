@@ -3,20 +3,14 @@ package consumer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 	"uuid"
 
 	"github.com/sboy99/logigo/contracts/events"
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/services/orders/internal/order"
 )
-
-// handleTimeout bounds the work for one event. The bus's context is never
-// cancelled, so without it a stuck database would hold goroutines for ever.
-const handleTimeout = 5 * time.Second
 
 // incoming are the topics Orders subscribes to, what each means to it and the
 // version of its payload that Orders reads.
@@ -43,41 +37,18 @@ func Subscribe(subscriber messaging.Subscriber, orders *order.Service) error {
 	return nil
 }
 
+// about is all that Orders needs of an event: the order it happened to.
+type about struct {
+	OrderID uuid.UUID `json:"order_id"`
+}
+
 // handler returns the handler for one kind of event. The bus logs the error it
 // returns, naming the event.
 func handler(orders *order.Service, event order.Event, version int) messaging.Handler {
-	return func(ctx context.Context, payload []byte) error {
-		orderID, err := readOrderID(payload, version)
-		if err != nil {
-			return err
+	return messaging.Versioned(version, func(ctx context.Context, payload about) error {
+		if payload.OrderID == (uuid.UUID{}) {
+			return errors.New("unreadable payload: it lacks an order id")
 		}
-		ctx, cancel := context.WithTimeout(ctx, handleTimeout)
-		defer cancel()
-		return orders.Apply(ctx, orderID, event)
-	}
-}
-
-// readOrderID returns the order an event is about, which is all that Orders
-// needs of it.
-func readOrderID(payload []byte, version int) (uuid.UUID, error) {
-	// The version comes first: another one may give the fields other shapes.
-	var header struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(payload, &header); err != nil {
-		return uuid.UUID{}, fmt.Errorf("unreadable payload: %w", err)
-	}
-	if header.Version != version {
-		return uuid.UUID{}, fmt.Errorf("unsupported version %d", header.Version)
-	}
-	var body struct {
-		OrderID uuid.UUID `json:"order_id"`
-	}
-	if err := json.Unmarshal(payload, &body); err != nil {
-		return uuid.UUID{}, fmt.Errorf("unreadable payload: %w", err)
-	}
-	if body.OrderID == (uuid.UUID{}) {
-		return uuid.UUID{}, errors.New("unreadable payload: it lacks an order id")
-	}
-	return body.OrderID, nil
+		return orders.Apply(ctx, payload.OrderID, event)
+	})
 }
