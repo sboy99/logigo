@@ -18,10 +18,12 @@ var ErrClosed = errors.New("event bus is closed")
 
 // Bus delivers events to the subscribers in this process.
 type Bus struct {
-	logger *slog.Logger
+	logger         *slog.Logger
+	duplicateEvery int // every one in this many events goes twice; 0 is none
 
 	mu       sync.Mutex
 	handlers map[string][]messaging.Handler
+	accepted int                    // events published
 	pending  map[*delivery]struct{} // deliveries that have not finished
 	closing  bool
 	drained  chan struct{} // closed once closing and nothing is pending
@@ -38,14 +40,28 @@ var (
 	_ messaging.Subscriber = (*Bus)(nil)
 )
 
+// Option changes how a Bus delivers.
+type Option func(*Bus)
+
+// DuplicateEvery delivers every nth published event twice to each subscriber,
+// the two copies running at once, so that subscribers have to tolerate it. With
+// n at 0, the default, or below, each event is delivered once.
+func DuplicateEvery(n int) Option {
+	return func(b *Bus) { b.duplicateEvery = max(n, 0) }
+}
+
 // New returns a Bus that reports failed deliveries to logger.
-func New(logger *slog.Logger) *Bus {
-	return &Bus{
+func New(logger *slog.Logger, options ...Option) *Bus {
+	bus := &Bus{
 		logger:   logger,
 		handlers: map[string][]messaging.Handler{},
 		pending:  map[*delivery]struct{}{},
 		drained:  make(chan struct{}),
 	}
+	for _, option := range options {
+		option(bus)
+	}
+	return bus
 }
 
 // Subscribe calls handler for every event published to topic from now on.
@@ -56,9 +72,10 @@ func (b *Bus) Subscribe(topic string, handler messaging.Handler) error {
 	return nil
 }
 
-// Publish starts a delivery of payload to each of the topic's subscribers, each
-// on a goroutine of its own, and returns without waiting for them. The handlers
-// get ctx's values but not its cancellation.
+// Publish starts a delivery of payload to each of the topic's subscribers, or
+// two if this event is one to duplicate, each on a goroutine of its own, and
+// returns without waiting for them. The handlers get ctx's values but not its
+// cancellation.
 func (b *Bus) Publish(ctx context.Context, topic, eventID string, payload []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -67,12 +84,25 @@ func (b *Bus) Publish(ctx context.Context, topic, eventID string, payload []byte
 	if b.closing && len(b.pending) == 0 {
 		return ErrClosed
 	}
+	copies := b.copiesOfNext()
 	for _, handler := range b.handlers[topic] {
-		started := &delivery{topic: topic, eventID: eventID}
-		b.pending[started] = struct{}{}
-		go b.deliver(context.WithoutCancel(ctx), started, handler, slices.Clone(payload))
+		for range copies {
+			started := &delivery{topic: topic, eventID: eventID}
+			b.pending[started] = struct{}{}
+			go b.deliver(context.WithoutCancel(ctx), started, handler, slices.Clone(payload))
+		}
 	}
 	return nil
+}
+
+// copiesOfNext counts one more published event and returns how many times to
+// deliver it. The caller holds b.mu.
+func (b *Bus) copiesOfNext() int {
+	b.accepted++
+	if b.duplicateEvery > 0 && b.accepted%b.duplicateEvery == 0 {
+		return 2
+	}
+	return 1
 }
 
 // Close waits for the pending deliveries to finish, after which Publish returns

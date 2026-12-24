@@ -71,7 +71,7 @@ func run(cfg settings, logger *slog.Logger) error {
 	}
 	defer userDB.Close()
 
-	bus := membus.New(logger)
+	bus := membus.New(logger, membus.DuplicateEvery(cfg.duplicateEvery))
 	router := httpserver.NewRouter(logger)
 	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
 		return fmt.Errorf("start %s: %w", identityName, err)
