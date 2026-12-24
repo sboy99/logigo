@@ -12,3 +12,28 @@ RETURNING created_at;
 SELECT *
 FROM orders
 WHERE id = $1 AND customer_id = $2;
+
+-- Locks the order until the transaction ends, so that events for it are applied
+-- one after the other.
+-- name: LockOrderStatus :one
+SELECT status
+FROM orders
+WHERE id = $1
+FOR UPDATE;
+
+-- name: SetOrderStatus :one
+UPDATE orders
+SET status = $2
+WHERE id = $1
+RETURNING *;
+
+-- name: HasStatusChange :one
+SELECT EXISTS (
+    SELECT 1
+    FROM status_changes
+    WHERE order_id = $1 AND event_type = $2
+);
+
+-- name: AddStatusChange :exec
+INSERT INTO status_changes (order_id, event_type)
+VALUES ($1, $2);

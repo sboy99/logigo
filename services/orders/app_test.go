@@ -22,6 +22,7 @@ func deps(t *testing.T, db *pgxpool.Pool) orders.Deps {
 	return orders.Deps{
 		DB:              db,
 		Publisher:       membus.New(logger),
+		Subscriber:      membus.New(logger),
 		Addresses:       &addressBook{},
 		VerificationKey: servicetest.NewKey(t).Public().(ed25519.PublicKey),
 		Logger:          logger,

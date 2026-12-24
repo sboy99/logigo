@@ -29,15 +29,8 @@ func New(publisher messaging.Publisher, logger *slog.Logger) *Producer {
 
 // Created publishes order.created. A failure loses the event and is only logged.
 func (p *Producer) Created(ctx context.Context, created order.Order) {
-	if err := p.publishCreated(ctx, created); err != nil {
-		p.logger.ErrorContext(ctx, "order.created not published",
-			"order_id", created.ID.String(), "error", err)
-	}
-}
-
-func (p *Producer) publishCreated(ctx context.Context, created order.Order) error {
 	eventID := uuid.NewV7()
-	payload, err := json.Marshal(events.OrderCreated{
+	p.publish(ctx, events.OrderCreatedTopic, eventID, created.ID, events.OrderCreated{
 		Version:    events.OrderCreatedVersion,
 		EventID:    eventID,
 		OrderID:    created.ID,
@@ -46,8 +39,30 @@ func (p *Producer) publishCreated(ctx context.Context, created order.Order) erro
 		Currency:   created.Currency,
 		OccurredAt: time.Now().UTC(),
 	})
+}
+
+// Paid publishes order.paid. A failure loses the event and is only logged.
+func (p *Producer) Paid(ctx context.Context, paid order.Order) {
+	eventID := uuid.NewV7()
+	p.publish(ctx, events.OrderPaidTopic, eventID, paid.ID, events.OrderPaid{
+		Version:    events.OrderPaidVersion,
+		EventID:    eventID,
+		OrderID:    paid.ID,
+		Pickup:     events.Address(paid.Pickup),
+		Dropoff:    events.Address(paid.Dropoff),
+		OccurredAt: time.Now().UTC(),
+	})
+}
+
+func (p *Producer) publish(ctx context.Context, topic string, eventID, orderID uuid.UUID, event any) {
+	payload, err := json.Marshal(event)
 	if err != nil {
-		return fmt.Errorf("encode: %w", err)
+		err = fmt.Errorf("encode: %w", err)
+	} else {
+		err = p.publisher.Publish(ctx, topic, eventID.String(), payload)
 	}
-	return p.publisher.Publish(ctx, events.OrderCreatedTopic, eventID.String(), payload)
+	if err != nil {
+		p.logger.ErrorContext(ctx, topic+" not published",
+			"order_id", orderID.String(), "error", err)
+	}
 }

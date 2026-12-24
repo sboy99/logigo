@@ -90,6 +90,7 @@ func run(cfg settings, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("start %s: %w", userName, err)
 	}
+	// Orders subscribes here, likewise before the server listens.
 	if err := addOrders(ctx, router, cfg, ordersDB, bus, userAddresses{users: users}); err != nil {
 		return fmt.Errorf("start %s: %w", ordersName, err)
 	}
@@ -150,15 +151,16 @@ func addUser(ctx context.Context, router chi.Router, cfg settings,
 
 // addOrders starts the Orders service and adds its routes to router.
 func addOrders(ctx context.Context, router chi.Router, cfg settings,
-	db *pgxpool.Pool, publisher messaging.Publisher, addresses orders.AddressLookup) error {
+	db *pgxpool.Pool, bus *membus.Bus, addresses orders.AddressLookup) error {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 
 	app, err := orders.New(ctx, orders.Deps{
-		DB:        db,
-		Publisher: publisher,
-		Addresses: addresses,
-		Logger:    logging.New(os.Stdout, ordersName, cfg.LogLevel),
+		DB:         db,
+		Publisher:  bus,
+		Subscriber: bus,
+		Addresses:  addresses,
+		Logger:     logging.New(os.Stdout, ordersName, cfg.LogLevel),
 		// Orders, like User, only verifies tokens.
 		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
 	})

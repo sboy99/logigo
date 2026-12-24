@@ -14,6 +14,7 @@ import (
 
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/platform/migrate"
+	"github.com/sboy99/logigo/services/orders/internal/consumer"
 	"github.com/sboy99/logigo/services/orders/internal/httpapi"
 	"github.com/sboy99/logigo/services/orders/internal/order"
 	"github.com/sboy99/logigo/services/orders/internal/postgres"
@@ -40,7 +41,9 @@ type Deps struct {
 	DB *pgxpool.Pool
 	// Publisher carries the events Orders announces.
 	Publisher messaging.Publisher
-	Addresses AddressLookup
+	// Subscriber delivers the events Orders reacts to.
+	Subscriber messaging.Subscriber
+	Addresses  AddressLookup
 	// VerificationKey checks login tokens. Orders cannot make them.
 	VerificationKey ed25519.PublicKey
 	Logger          *slog.Logger
@@ -51,8 +54,8 @@ type App struct {
 	handler *httpapi.Handler
 }
 
-// New applies Orders' migrations to the database and returns the service. ctx
-// bounds that startup work only.
+// New applies Orders' migrations to the database, subscribes to the events
+// Orders reacts to and returns the service. ctx bounds that startup work only.
 func New(ctx context.Context, deps Deps) (*App, error) {
 	if err := deps.DB.Ping(ctx); err != nil {
 		return nil, fmt.Errorf("connect to the orders database: %w", err)
@@ -66,6 +69,9 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 	}
 	service := order.NewService(postgres.NewRepository(deps.DB),
 		producer.New(deps.Publisher, deps.Logger), deps.Addresses)
+	if err := consumer.Subscribe(deps.Subscriber, service); err != nil {
+		return nil, fmt.Errorf("subscribe to events: %w", err)
+	}
 	return &App{handler: httpapi.NewHandler(service, deps.VerificationKey, deps.Logger)}, nil
 }
 
