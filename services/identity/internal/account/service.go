@@ -2,6 +2,8 @@ package account
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"uuid"
 )
@@ -9,21 +11,21 @@ import (
 // Service carries out what a person can do with an account.
 type Service struct {
 	store Store
+	// decoyHash is checked when no account has the email, so that the answer
+	// takes the same work and its timing gives nothing away.
+	decoyHash string
 }
 
 // NewService returns a Service that keeps accounts in store.
 func NewService(store Store) *Service {
-	return &Service{store: store}
+	return &Service{store: store, decoyHash: hashPassword(rand.Text())}
 }
 
 // Register creates an account. It returns ErrInvalidEmail, ErrInvalidPassword or
 // ErrEmailTaken when the person has something to fix.
 func (s *Service) Register(ctx context.Context, email, password string) (Account, error) {
-	email = normaliseEmail(email)
-	if err := checkEmail(email); err != nil {
-		return Account{}, err
-	}
-	if err := checkPassword(password); err != nil {
+	email, err := checkCredentials(email, password)
+	if err != nil {
 		return Account{}, err
 	}
 	created := Account{
@@ -35,4 +37,40 @@ func (s *Service) Register(ctx context.Context, email, password string) (Account
 		return Account{}, fmt.Errorf("create account: %w", err)
 	}
 	return created, nil
+}
+
+// Login returns the account the email and password belong to. It returns
+// ErrInvalidEmail or ErrInvalidPassword for input no account could have, and
+// ErrWrongCredentials otherwise.
+func (s *Service) Login(ctx context.Context, email, password string) (Account, error) {
+	email, err := checkCredentials(email, password)
+	if err != nil {
+		return Account{}, err
+	}
+	found, err := s.store.FindByEmail(ctx, email)
+	unknown := errors.Is(err, ErrNotFound)
+	if err != nil && !unknown {
+		return Account{}, fmt.Errorf("find account: %w", err)
+	}
+	hash := found.PasswordHash
+	if unknown {
+		hash = s.decoyHash
+	}
+	matches, err := verifyPassword(password, hash)
+	if err != nil {
+		return Account{}, fmt.Errorf("check password of account %s: %w", found.ID, err)
+	}
+	if unknown || !matches {
+		return Account{}, ErrWrongCredentials
+	}
+	return found, nil
+}
+
+// Find returns the account with the id, or ErrNotFound.
+func (s *Service) Find(ctx context.Context, id uuid.UUID) (Account, error) {
+	found, err := s.store.FindByID(ctx, id)
+	if err != nil {
+		return Account{}, fmt.Errorf("find account: %w", err)
+	}
+	return found, nil
 }

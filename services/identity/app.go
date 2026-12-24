@@ -3,7 +3,9 @@ package identity
 
 import (
 	"context"
+	"crypto/ed25519"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -27,6 +29,8 @@ type Deps struct {
 	// DB is a pool on Identity's own database. The caller closes it.
 	DB     *pgxpool.Pool
 	Logger *slog.Logger
+	// SigningKey signs login tokens. Its public key verifies them.
+	SigningKey ed25519.PrivateKey
 }
 
 // App is a running Identity service.
@@ -40,11 +44,15 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 	if err := deps.DB.Ping(ctx); err != nil {
 		return nil, fmt.Errorf("connect to the identity database: %w", err)
 	}
+	// Signing panics on a key of any other length.
+	if len(deps.SigningKey) != ed25519.PrivateKeySize {
+		return nil, errors.New("the signing key is not an Ed25519 private key")
+	}
 	if err := migrate(ctx, deps.DB, deps.Logger); err != nil {
 		return nil, fmt.Errorf("migrate the identity database: %w", err)
 	}
 	accounts := account.NewService(postgres.NewStore(deps.DB))
-	return &App{handler: httpapi.NewHandler(accounts, deps.Logger)}, nil
+	return &App{handler: httpapi.NewHandler(accounts, deps.SigningKey, deps.Logger)}, nil
 }
 
 // Routes adds Identity's HTTP routes to router.

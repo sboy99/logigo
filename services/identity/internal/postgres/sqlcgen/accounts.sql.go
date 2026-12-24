@@ -26,3 +26,41 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) er
 	_, err := q.db.Exec(ctx, createAccount, arg.ID, arg.Email, arg.PasswordHash)
 	return err
 }
+
+const findAccountByEmail = `-- name: FindAccountByEmail :one
+SELECT id, email, password_hash
+FROM accounts
+WHERE email = $1
+`
+
+type FindAccountByEmailRow struct {
+	ID           uuid.UUID
+	Email        string
+	PasswordHash string
+}
+
+func (q *Queries) FindAccountByEmail(ctx context.Context, email string) (FindAccountByEmailRow, error) {
+	row := q.db.QueryRow(ctx, findAccountByEmail, email)
+	var i FindAccountByEmailRow
+	err := row.Scan(&i.ID, &i.Email, &i.PasswordHash)
+	return i, err
+}
+
+const findAccountByID = `-- name: FindAccountByID :one
+SELECT id, email, password_hash
+FROM accounts
+WHERE id = $1
+`
+
+type FindAccountByIDRow struct {
+	ID           uuid.UUID
+	Email        string
+	PasswordHash string
+}
+
+func (q *Queries) FindAccountByID(ctx context.Context, id uuid.UUID) (FindAccountByIDRow, error) {
+	row := q.db.QueryRow(ctx, findAccountByID, id)
+	var i FindAccountByIDRow
+	err := row.Scan(&i.ID, &i.Email, &i.PasswordHash)
+	return i, err
+}

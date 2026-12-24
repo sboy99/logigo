@@ -86,8 +86,9 @@ func addIdentity(ctx context.Context, router chi.Router, cfg config.Config, db *
 	defer cancel()
 
 	app, err := identity.New(ctx, identity.Deps{
-		DB:     db,
-		Logger: logging.New(os.Stdout, identityName, cfg.LogLevel),
+		DB:         db,
+		Logger:     logging.New(os.Stdout, identityName, cfg.LogLevel),
+		SigningKey: cfg.IdentitySigningKey,
 	})
 	if err != nil {
 		return err

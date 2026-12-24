@@ -3,6 +3,7 @@ package identity_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -100,6 +101,8 @@ type service struct {
 	url  string
 	db   *pgxpool.Pool
 	logs *logBuffer
+	// key is what the service signs tokens with.
+	key ed25519.PrivateKey
 }
 
 // newService builds Identity on a new database and serves its routes.
@@ -114,9 +117,11 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	t.Helper()
 
 	logs := &logBuffer{}
+	key := newSigningKey(t)
 	app, err := identity.New(t.Context(), identity.Deps{
-		DB:     db,
-		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		DB:         db,
+		Logger:     slog.New(slog.NewJSONHandler(logs, nil)),
+		SigningKey: key,
 	})
 	if err != nil {
 		t.Fatalf("new identity: %v", err)
@@ -127,7 +132,17 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return service{url: server.URL, db: db, logs: logs}
+	return service{url: server.URL, db: db, logs: logs, key: key}
+}
+
+func newSigningKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	return key
 }
 
 // envelope is the shape of every Identity response.

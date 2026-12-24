@@ -2,8 +2,11 @@ package account
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -29,4 +32,29 @@ func hashPassword(password string) string {
 		argon2.Version, argonMemoryKiB, argonPasses, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(key))
+}
+
+var errMalformedHash = errors.New("malformed password hash")
+
+// verifyPassword reports whether password is the one hash was made from, doing
+// the work the hash records.
+func verifyPassword(password, hash string) (bool, error) {
+	// The leading $ makes the first part empty.
+	parts := strings.Split(hash, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
+		return false, errMalformedHash
+	}
+	var memoryKiB, passes uint32
+	var threads uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memoryKiB, &passes, &threads); err != nil {
+		return false, errMalformedHash
+	}
+	salt, saltErr := base64.RawStdEncoding.DecodeString(parts[4])
+	want, keyErr := base64.RawStdEncoding.DecodeString(parts[5])
+	// argon2 panics without a pass or a thread.
+	if saltErr != nil || keyErr != nil || len(want) == 0 || passes == 0 || threads == 0 {
+		return false, errMalformedHash
+	}
+	got := argon2.IDKey([]byte(password), salt, passes, memoryKiB, threads, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

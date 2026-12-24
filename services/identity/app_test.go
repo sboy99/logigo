@@ -46,3 +46,14 @@ func TestNewFailsWhenTheDatabaseIsUnreachable(t *testing.T) {
 		t.Errorf("error %q holds the database password", err)
 	}
 }
+
+func TestNewFailsWithoutASigningKey(t *testing.T) {
+	_, err := identity.New(t.Context(), identity.Deps{
+		DB:     newDatabase(t),
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+
+	if err == nil || !strings.Contains(err.Error(), "signing key") {
+		t.Errorf("New returned %v, want a signing key error", err)
+	}
+}
