@@ -27,4 +27,6 @@ type Order struct {
 	Amount             int64
 	Currency           string
 	CreatedAt          time.Time
+	IdempotencyKey     string
+	PickupAddressID    uuid.UUID
 }

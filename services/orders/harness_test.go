@@ -173,19 +173,28 @@ type response struct {
 }
 
 // call sends body to path with the Authorization header, or without one if it is
-// "".
-func (s service) call(t *testing.T, method, path, authorization, body string) response {
+// "", and with any headers. A booking sent with none gets a key of its own.
+func (s service) call(t *testing.T, method, path, authorization, body string, headers ...http.Header) response {
 	t.Helper()
 
-	status, raw, got := servicetest.Call(t, method, s.url+path, authorization, body)
+	if method == http.MethodPost && len(headers) == 0 {
+		headers = []http.Header{keyed(uuid.NewV7().String())}
+	}
+	status, raw, got := servicetest.Call(t, method, s.url+path, authorization, body, headers...)
 	return response{status: status, body: raw, Envelope: got}
 }
 
+// keyed is the header that gives a booking its idempotency key.
+func keyed(key string) http.Header {
+	return http.Header{"Idempotency-Key": {key}}
+}
+
 // callAs calls path with a valid token of the user's.
-func (s service) callAs(t *testing.T, userID uuid.UUID, method, path, body string) response {
+func (s service) callAs(t *testing.T, userID uuid.UUID, method, path, body string,
+	headers ...http.Header) response {
 	t.Helper()
 
-	return s.call(t, method, path, "Bearer "+servicetest.Token(t, s.key, userID, time.Hour), body)
+	return s.call(t, method, path, "Bearer "+servicetest.Token(t, s.key, userID, time.Hour), body, headers...)
 }
 
 type address struct {

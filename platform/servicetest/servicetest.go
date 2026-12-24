@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,7 +90,9 @@ func (e Envelope) ErrorMessage() string {
 // Call sends body to url with the Authorization header, or without one if it is
 // "", and returns the status, the raw reply and the envelope it holds. It reports
 // failures without stopping the test, so it is safe to call from any goroutine.
-func Call(t testing.TB, method, url, authorization, body string) (int, string, Envelope) {
+// Any headers are sent too.
+func Call(t testing.TB, method, url, authorization, body string,
+	headers ...http.Header) (int, string, Envelope) {
 	t.Helper()
 
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
@@ -99,6 +102,9 @@ func Call(t testing.TB, method, url, authorization, body string) (int, string, E
 	}
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
+	}
+	for _, header := range headers {
+		maps.Copy(req.Header, header)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

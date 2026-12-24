@@ -17,9 +17,9 @@ INSERT INTO orders (
     id, customer_id, status,
     pickup_line1, pickup_line2, pickup_city, pickup_postal_code, pickup_country_code,
     dropoff_line1, dropoff_line2, dropoff_city, dropoff_postal_code, dropoff_country_code,
-    amount, currency
+    amount, currency, idempotency_key, pickup_address_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 RETURNING created_at
 `
 
@@ -39,6 +39,8 @@ type CreateOrderParams struct {
 	DropoffCountryCode string
 	Amount             int64
 	Currency           string
+	IdempotencyKey     string
+	PickupAddressID    uuid.UUID
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (time.Time, error) {
@@ -58,6 +60,8 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (time.
 		arg.DropoffCountryCode,
 		arg.Amount,
 		arg.Currency,
+		arg.IdempotencyKey,
+		arg.PickupAddressID,
 	)
 	var created_at time.Time
 	err := row.Scan(&created_at)
@@ -65,7 +69,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (time.
 }
 
 const findOrder = `-- name: FindOrder :one
-SELECT id, customer_id, status, pickup_line1, pickup_line2, pickup_city, pickup_postal_code, pickup_country_code, dropoff_line1, dropoff_line2, dropoff_city, dropoff_postal_code, dropoff_country_code, amount, currency, created_at
+SELECT id, customer_id, status, pickup_line1, pickup_line2, pickup_city, pickup_postal_code, pickup_country_code, dropoff_line1, dropoff_line2, dropoff_city, dropoff_postal_code, dropoff_country_code, amount, currency, created_at, idempotency_key, pickup_address_id
 FROM orders
 WHERE id = $1 AND customer_id = $2
 `
@@ -95,6 +99,45 @@ func (q *Queries) FindOrder(ctx context.Context, arg FindOrderParams) (Order, er
 		&i.Amount,
 		&i.Currency,
 		&i.CreatedAt,
+		&i.IdempotencyKey,
+		&i.PickupAddressID,
+	)
+	return i, err
+}
+
+const findOrderByKey = `-- name: FindOrderByKey :one
+SELECT id, customer_id, status, pickup_line1, pickup_line2, pickup_city, pickup_postal_code, pickup_country_code, dropoff_line1, dropoff_line2, dropoff_city, dropoff_postal_code, dropoff_country_code, amount, currency, created_at, idempotency_key, pickup_address_id
+FROM orders
+WHERE customer_id = $1 AND idempotency_key = $2
+`
+
+type FindOrderByKeyParams struct {
+	CustomerID     uuid.UUID
+	IdempotencyKey string
+}
+
+func (q *Queries) FindOrderByKey(ctx context.Context, arg FindOrderByKeyParams) (Order, error) {
+	row := q.db.QueryRow(ctx, findOrderByKey, arg.CustomerID, arg.IdempotencyKey)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.Status,
+		&i.PickupLine1,
+		&i.PickupLine2,
+		&i.PickupCity,
+		&i.PickupPostalCode,
+		&i.PickupCountryCode,
+		&i.DropoffLine1,
+		&i.DropoffLine2,
+		&i.DropoffCity,
+		&i.DropoffPostalCode,
+		&i.DropoffCountryCode,
+		&i.Amount,
+		&i.Currency,
+		&i.CreatedAt,
+		&i.IdempotencyKey,
+		&i.PickupAddressID,
 	)
 	return i, err
 }
