@@ -21,6 +21,7 @@ import (
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
+	"github.com/sboy99/logigo/services/orders"
 	"github.com/sboy99/logigo/services/user"
 )
 
@@ -28,6 +29,7 @@ const (
 	serviceName  = "all"
 	identityName = "identity"
 	userName     = "user"
+	ordersName   = "orders"
 
 	// startupTimeout bounds reaching the databases and migrating them.
 	startupTimeout = 30 * time.Second
@@ -71,6 +73,12 @@ func run(cfg settings, logger *slog.Logger) error {
 	}
 	defer userDB.Close()
 
+	ordersDB, err := pgxpool.New(ctx, cfg.ordersDatabaseURL)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", ordersDatabaseURLVar, err)
+	}
+	defer ordersDB.Close()
+
 	bus := membus.New(logger, membus.DuplicateEvery(cfg.duplicateEvery))
 	router := httpserver.NewRouter(logger)
 	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
@@ -78,8 +86,12 @@ func run(cfg settings, logger *slog.Logger) error {
 	}
 	// User subscribes here, before the server listens, so it misses no
 	// registration.
-	if err := addUser(ctx, router, cfg, userDB, bus); err != nil {
+	users, err := addUser(ctx, router, cfg, userDB, bus)
+	if err != nil {
 		return fmt.Errorf("start %s: %w", userName, err)
+	}
+	if err := addOrders(ctx, router, cfg, ordersDB, bus, userAddresses{users: users}); err != nil {
+		return fmt.Errorf("start %s: %w", ordersName, err)
 	}
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
@@ -116,9 +128,9 @@ func addIdentity(ctx context.Context, router chi.Router, cfg settings,
 	return nil
 }
 
-// addUser starts the User service and adds its routes to router.
+// addUser starts the User service, adds its routes to router and returns it.
 func addUser(ctx context.Context, router chi.Router, cfg settings,
-	db *pgxpool.Pool, subscriber messaging.Subscriber) error {
+	db *pgxpool.Pool, subscriber messaging.Subscriber) (*user.App, error) {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 
@@ -127,6 +139,27 @@ func addUser(ctx context.Context, router chi.Router, cfg settings,
 		Subscriber: subscriber,
 		Logger:     logging.New(os.Stdout, userName, cfg.LogLevel),
 		// User verifies tokens and must never be able to sign them.
+		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
+	})
+	if err != nil {
+		return nil, err
+	}
+	app.Routes(router)
+	return app, nil
+}
+
+// addOrders starts the Orders service and adds its routes to router.
+func addOrders(ctx context.Context, router chi.Router, cfg settings,
+	db *pgxpool.Pool, publisher messaging.Publisher, addresses orders.AddressLookup) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+
+	app, err := orders.New(ctx, orders.Deps{
+		DB:        db,
+		Publisher: publisher,
+		Addresses: addresses,
+		Logger:    logging.New(os.Stdout, ordersName, cfg.LogLevel),
+		// Orders, like User, only verifies tokens.
 		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
 	})
 	if err != nil {

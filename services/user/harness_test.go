@@ -9,7 +9,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sboy99/logigo/contracts/events"
@@ -36,6 +35,7 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 }
 
 type service struct {
+	app  *user.App
 	url  string
 	db   *pgxpool.Pool
 	logs *servicetest.LogBuffer
@@ -70,7 +70,7 @@ func serve(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey, options ...me
 
 	url, _ := servicetest.Serve(t, logger, app.Routes)
 
-	return service{url: url, db: db, logs: logs, bus: bus, key: key}
+	return service{app: app, url: url, db: db, logs: logs, bus: bus, key: key}
 }
 
 func newKey(t *testing.T) ed25519.PrivateKey {
@@ -124,14 +124,7 @@ func (s service) close(t *testing.T) {
 func token(t *testing.T, key ed25519.PrivateKey, userID uuid.UUID, lifetime time.Duration) string {
 	t.Helper()
 
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.RegisteredClaims{
-		Subject:   userID.String(),
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(lifetime)),
-	}).SignedString(key)
-	if err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-	return signed
+	return servicetest.Token(t, key, userID, lifetime)
 }
 
 type response struct {

@@ -13,8 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"uuid"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/sboy99/logigo/platform/httpserver"
 )
@@ -114,4 +117,18 @@ func Call(t testing.TB, method, url, authorization, body string) (int, string, E
 		t.Errorf("body %q is not an envelope: %v", raw, err)
 	}
 	return res.StatusCode, string(raw), got
+}
+
+// Token signs a login token for the user that expires after lifetime.
+func Token(t testing.TB, key ed25519.PrivateKey, userID uuid.UUID, lifetime time.Duration) string {
+	t.Helper()
+
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.RegisteredClaims{
+		Subject:   userID.String(),
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(lifetime)),
+	}).SignedString(key)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	return signed
 }
