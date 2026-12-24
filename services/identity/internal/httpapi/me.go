@@ -13,7 +13,7 @@ import (
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	id, ok := auth.UserID(r.Context())
 	if !ok {
-		h.fail(w, r, "read account failed", errors.New("no user id in the request context"))
+		h.errors.Fail(w, r, "read account failed", errors.New("no user id in the request context"))
 		return
 	}
 
@@ -24,7 +24,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		auth.Refuse(w)
 		return
 	case err != nil:
-		h.fail(w, r, "read account failed", err)
+		h.errors.Fail(w, r, "read account failed", err)
 		return
 	}
 	httpserver.WriteData(w, http.StatusOK, accountBody{ID: found.ID.String(), Email: found.Email})

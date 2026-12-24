@@ -54,7 +54,6 @@ func TestReadJSONRefusesAMalformedBody(t *testing.T) {
 		"truncated":      `{"text":"hello"`,
 		"a second value": `{}{}`,
 		"not an object":  `["hello"]`,
-		"wrong type":     `{"text":12345}`,
 	}
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
@@ -65,6 +64,22 @@ func TestReadJSONRefusesAMalformedBody(t *testing.T) {
 				t.Errorf("ReadJSON returned %v, want ErrMalformedBody", err)
 			}
 		})
+	}
+}
+
+func TestReadJSONNamesAFieldOfTheWrongType(t *testing.T) {
+	_, err := readNote(posting(`{"text":12345}`))
+
+	wrong, ok := errors.AsType[*httpserver.FieldTypeError](err)
+	if !ok || wrong.Field != "text" {
+		t.Fatalf("ReadJSON returned %#v, want a FieldTypeError for text", err)
+	}
+	if !errors.Is(err, httpserver.ErrMalformedBody) {
+		t.Errorf("ReadJSON returned %v, want it to be ErrMalformedBody too", err)
+	}
+	// The whole text, so that it cannot quote the body.
+	if err.Error() != "body is malformed" {
+		t.Errorf("error = %q, want %q", err, "body is malformed")
 	}
 }
 

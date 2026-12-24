@@ -1,16 +1,10 @@
 package user_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -20,8 +14,8 @@ import (
 
 	"github.com/sboy99/logigo/contracts/events"
 	"github.com/sboy99/logigo/platform/dbtest"
-	"github.com/sboy99/logigo/platform/httpserver"
 	"github.com/sboy99/logigo/platform/messaging/membus"
+	"github.com/sboy99/logigo/platform/servicetest"
 	"github.com/sboy99/logigo/services/user"
 )
 
@@ -41,28 +35,10 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 	return dbtest.New(t, databaseURLVar, "user_test_")
 }
 
-// logBuffer collects the service's log, which its goroutines write.
-type logBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *logBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *logBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
-}
-
 type service struct {
 	url  string
 	db   *pgxpool.Pool
-	logs *logBuffer
+	logs *servicetest.LogBuffer
 	bus  *membus.Bus
 	// key signs the tokens the service accepts. The service has its public
 	// half only.
@@ -80,8 +56,7 @@ func newService(t *testing.T) service {
 func serve(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey, options ...membus.Option) service {
 	t.Helper()
 
-	logs := &logBuffer{}
-	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	logger, logs := servicetest.NewLogger()
 	bus := membus.New(logger, options...)
 	app, err := user.New(t.Context(), user.Deps{
 		DB:              db,
@@ -93,22 +68,15 @@ func serve(t *testing.T, db *pgxpool.Pool, key ed25519.PrivateKey, options ...me
 		t.Fatalf("new user: %v", err)
 	}
 
-	router := httpserver.NewRouter(logger)
-	app.Routes(router)
-	server := httptest.NewServer(router)
-	t.Cleanup(server.Close)
+	url, _ := servicetest.Serve(t, logger, app.Routes)
 
-	return service{url: server.URL, db: db, logs: logs, bus: bus, key: key}
+	return service{url: url, db: db, logs: logs, bus: bus, key: key}
 }
 
 func newKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
 
-	_, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	return key
+	return servicetest.NewKey(t)
 }
 
 // registration is the event Identity publishes for a new account.
@@ -167,19 +135,14 @@ func token(t *testing.T, key ed25519.PrivateKey, userID uuid.UUID, lifetime time
 }
 
 type response struct {
-	status  int
-	body    string
-	Success bool            `json:"success"`
-	Data    json.RawMessage `json:"data"`
-	Error   *string         `json:"error"`
+	status int
+	body   string
+	servicetest.Envelope
 }
 
 // errorMessage returns the envelope's error, or "" if it is null.
 func (r response) errorMessage() string {
-	if r.Error == nil {
-		return ""
-	}
-	return *r.Error
+	return r.ErrorMessage()
 }
 
 // get calls path with the Authorization header, or without one if it is "".
@@ -190,32 +153,12 @@ func (s service) get(t *testing.T, path, authorization string) response {
 }
 
 // call sends body to path with the Authorization header, or without one if it is
-// "".
+// "". It is safe to call from any goroutine.
 func (s service) call(t *testing.T, method, path, authorization, body string) response {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), method, s.url+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	if authorization != "" {
-		req.Header.Set("Authorization", authorization)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
-	}
-	defer res.Body.Close()
-
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	got := response{status: res.StatusCode, body: string(raw)}
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("body %q is not an envelope: %v", raw, err)
-	}
-	return got
+	status, raw, got := servicetest.Call(t, method, s.url+path, authorization, body)
+	return response{status: status, body: raw, Envelope: got}
 }
 
 // profileOf calls GET /profile as the user.

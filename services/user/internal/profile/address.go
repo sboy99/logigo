@@ -65,7 +65,7 @@ func (f AddressFields) checked() (AddressFields, error) {
 	f.Line2 = strings.TrimSpace(f.Line2)
 	f.City = strings.TrimSpace(f.City)
 	f.PostalCode = strings.TrimSpace(f.PostalCode)
-	f.CountryCode = strings.ToUpper(strings.TrimSpace(f.CountryCode))
+	f.CountryCode = strings.TrimSpace(f.CountryCode)
 
 	texts := []struct {
 		field    string
@@ -97,11 +97,13 @@ func (f AddressFields) checked() (AddressFields, error) {
 	if !isCountryCode(f.CountryCode) {
 		return AddressFields{}, &InvalidAddressError{Field: "country_code", Problem: "must be two letters"}
 	}
+	f.CountryCode = strings.ToUpper(f.CountryCode)
 	return f, nil
 }
 
-// isCountryCode reports whether code is two upper-case letters from A to Z.
+// isCountryCode reports whether code is two letters from A to Z, in either case.
+// It runs before upper-casing, which turns some other letters into these.
 func isCountryCode(code string) bool {
-	notLetter := func(r rune) bool { return r < 'A' || r > 'Z' }
+	notLetter := func(r rune) bool { return (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') }
 	return len(code) == countryCodeLetters && !strings.ContainsFunc(code, notLetter)
 }

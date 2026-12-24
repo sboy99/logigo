@@ -92,6 +92,7 @@ delivery/
 │   ├── httpserver/
 │   ├── migrate/            # applies a service's embedded migrations
 │   ├── dbtest/             # throwaway databases for tests
+│   ├── servicetest/        # runs a service and calls it, for tests
 │   ├── auth/               # verifies login tokens with the public key
 │   └── messaging/
 │       ├── messaging.go    # Publisher and Subscriber interfaces

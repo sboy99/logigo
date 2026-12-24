@@ -42,6 +42,9 @@ func newAddressBody(address profile.Address) addressBody {
 func readAddress(w http.ResponseWriter, r *http.Request) (profile.AddressFields, error) {
 	var body addressFieldsBody
 	err := httpserver.ReadJSON(w, r, maxAddressBodyBytes, &body)
+	if wrong, ok := errors.AsType[*httpserver.FieldTypeError](err); ok {
+		return profile.AddressFields{}, &profile.InvalidAddressError{Field: wrong.Field, Problem: "must be a string"}
+	}
 	if errors.Is(err, httpserver.ErrMalformedBody) {
 		return profile.AddressFields{}, errNotAddress
 	}
@@ -97,11 +100,7 @@ func (h *Handler) listAddresses(w http.ResponseWriter, r *http.Request) {
 // auth.Require.
 func (h *Handler) viewAddress(w http.ResponseWriter, r *http.Request) {
 	const failed = "view address failed"
-	userID, ok := h.caller(w, r, failed)
-	if !ok {
-		return
-	}
-	addressID, ok := h.addressID(w, r, failed)
+	userID, addressID, ok := h.callerAndAddressID(w, r, failed)
 	if !ok {
 		return
 	}
@@ -118,11 +117,7 @@ func (h *Handler) viewAddress(w http.ResponseWriter, r *http.Request) {
 // auth.Require.
 func (h *Handler) editAddress(w http.ResponseWriter, r *http.Request) {
 	const failed = "edit address failed"
-	userID, ok := h.caller(w, r, failed)
-	if !ok {
-		return
-	}
-	addressID, ok := h.addressID(w, r, failed)
+	userID, addressID, ok := h.callerAndAddressID(w, r, failed)
 	if !ok {
 		return
 	}
@@ -144,11 +139,7 @@ func (h *Handler) editAddress(w http.ResponseWriter, r *http.Request) {
 // auth.Require.
 func (h *Handler) deleteAddress(w http.ResponseWriter, r *http.Request) {
 	const failed = "delete address failed"
-	userID, ok := h.caller(w, r, failed)
-	if !ok {
-		return
-	}
-	addressID, ok := h.addressID(w, r, failed)
+	userID, addressID, ok := h.callerAndAddressID(w, r, failed)
 	if !ok {
 		return
 	}
@@ -160,14 +151,19 @@ func (h *Handler) deleteAddress(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteData(w, http.StatusOK, nil)
 }
 
-// addressID returns the address id in the path. If it reports false, it has
-// already answered.
-func (h *Handler) addressID(w http.ResponseWriter, r *http.Request, message string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
+// callerAndAddressID returns who is asking and the address id in the path. If it
+// reports false, it has already answered.
+func (h *Handler) callerAndAddressID(w http.ResponseWriter, r *http.Request,
+	message string) (userID, addressID uuid.UUID, ok bool) {
+	userID, ok = h.caller(w, r, message)
+	if !ok {
+		return uuid.UUID{}, uuid.UUID{}, false
+	}
+	addressID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		// No address has such an id.
 		h.refuse(w, r, message, profile.ErrAddressNotFound)
-		return uuid.UUID{}, false
+		return uuid.UUID{}, uuid.UUID{}, false
 	}
-	return id, true
+	return userID, addressID, true
 }
