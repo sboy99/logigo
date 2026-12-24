@@ -1,11 +1,10 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
+	"github.com/sboy99/logigo/platform/httpserver"
 	"github.com/sboy99/logigo/services/identity/internal/account"
 )
 
@@ -13,30 +12,25 @@ import (
 // characters are escaped.
 const maxBodyBytes = 4 * 1024
 
-// The ways a body can be unreadable. Their text is shown to the client.
-var (
-	errBodyTooLarge  = errors.New("body is too large")
-	errMalformedBody = errors.New("body must be a JSON object with an email and a password")
-)
+// errNotCredentials tells the client what a readable body holds. Its text is
+// shown to them.
+var errNotCredentials = errors.New("body must be a JSON object with an email and a password")
 
 type credentialsBody struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
-// readCredentials reads a body holding exactly one JSON object.
+// readCredentials reads a body holding exactly one JSON object. The text of its
+// error is fit to show the client.
 func readCredentials(w http.ResponseWriter, r *http.Request) (account.Credentials, error) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return account.Credentials{}, errBodyTooLarge
+	var body credentialsBody
+	err := httpserver.ReadJSON(w, r, maxBodyBytes, &body)
+	if errors.Is(err, httpserver.ErrMalformedBody) {
+		return account.Credentials{}, errNotCredentials
 	}
 	if err != nil {
-		return account.Credentials{}, errMalformedBody
-	}
-	var body credentialsBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		// The decoder's message may quote the body, which holds a password.
-		return account.Credentials{}, errMalformedBody
+		return account.Credentials{}, err
 	}
 	return account.Credentials{Email: body.Email, Password: body.Password}, nil
 }
