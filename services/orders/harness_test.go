@@ -24,11 +24,6 @@ import (
 // server and credentials: each makes a database of its own.
 const databaseURLVar = "ORDERS_DATABASE_URL"
 
-const (
-	databaseTimeout = 30 * time.Second
-	deliveryTimeout = 20 * time.Second
-)
-
 // newDatabase returns a pool on an empty database of the test's own.
 func newDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -160,20 +155,14 @@ func (c *collector) collect(_ context.Context, payload []byte) error {
 func (s service) close(t *testing.T) {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(t.Context(), deliveryTimeout)
-	defer cancel()
-	if err := s.bus.Close(ctx); err != nil {
-		t.Fatalf("close the bus: %v", err)
-	}
+	servicetest.CloseBus(t, s.bus)
 }
 
 // publish puts an event on the bus, as another service would.
 func (s service) publish(t *testing.T, topic, eventID string, payload []byte) {
 	t.Helper()
 
-	if err := s.bus.Publish(t.Context(), topic, eventID, payload); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
+	servicetest.Publish(t, s.bus, topic, eventID, payload)
 }
 
 // created waits for the bus to finish its deliveries and returns every
@@ -210,11 +199,7 @@ func decoded[E any](t *testing.T, c *collector) []E {
 	return got
 }
 
-type response struct {
-	status int
-	body   string
-	servicetest.Envelope
-}
+type response = servicetest.Response
 
 // call sends body to path with the Authorization header, or without one if it is
 // "", and with any headers. A booking sent with none gets a key of its own.
@@ -224,8 +209,7 @@ func (s service) call(t *testing.T, method, path, authorization, body string, he
 	if method == http.MethodPost && len(headers) == 0 {
 		headers = []http.Header{keyed(uuid.NewV7().String())}
 	}
-	status, raw, got := servicetest.Call(t, method, s.url+path, authorization, body, headers...)
-	return response{status: status, body: raw, Envelope: got}
+	return servicetest.Call(t, method, s.url+path, authorization, body, headers...)
 }
 
 // keyed is the header that gives a booking its idempotency key.
@@ -263,8 +247,8 @@ type order struct {
 func readOrder(t *testing.T, got response, status int) order {
 	t.Helper()
 
-	if got.status != status || !got.Success {
-		t.Fatalf("response = %d %s, want a %d success", got.status, got.body, status)
+	if got.Status != status || !got.Success {
+		t.Fatalf("response = %d %s, want a %d success", got.Status, got.Body, status)
 	}
 	var data order
 	if err := json.Unmarshal(got.Data, &data); err != nil {
@@ -277,8 +261,8 @@ func readOrder(t *testing.T, got response, status int) order {
 func wantRefusal(t *testing.T, got response, status int, message string) {
 	t.Helper()
 
-	if got.status != status || got.ErrorMessage() != message || string(got.Data) != "null" {
-		t.Errorf("response = %d %s, want %d %q", got.status, got.body, status, message)
+	if got.Status != status || got.ErrorMessage() != message || string(got.Data) != "null" {
+		t.Errorf("response = %d %s, want %d %q", got.Status, got.Body, status, message)
 	}
 }
 

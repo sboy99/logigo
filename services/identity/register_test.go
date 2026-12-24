@@ -20,8 +20,8 @@ func TestRegisterCreatesAnAccount(t *testing.T) {
 
 	got := s.register(t, "ada@example.com", testPassword)
 
-	if got.status != http.StatusCreated || !got.Success || got.Error != nil {
-		t.Fatalf("response = %d %s, want a 201 success", got.status, got.body)
+	if got.Status != http.StatusCreated || !got.Success || got.Error != nil {
+		t.Fatalf("response = %d %s, want a 201 success", got.Status, got.Body)
 	}
 	var created account
 	if err := json.Unmarshal(got.Data, &created); err != nil {
@@ -40,8 +40,8 @@ func TestRegisterNormalisesTheEmail(t *testing.T) {
 
 	got := s.register(t, " \t Ada@Example.COM \n", testPassword)
 
-	if got.status != http.StatusCreated {
-		t.Fatalf("response = %d %s, want 201", got.status, got.body)
+	if got.Status != http.StatusCreated {
+		t.Fatalf("response = %d %s, want 201", got.Status, got.Body)
 	}
 	var created account
 	if err := json.Unmarshal(got.Data, &created); err != nil {
@@ -64,8 +64,8 @@ func TestRegisterAcceptsPasswordsOf8To128Characters(t *testing.T) {
 	for name, password := range passwords {
 		got := s.register(t, name+"@example.com", password)
 
-		if got.status != http.StatusCreated {
-			t.Errorf("%s: response = %d %s, want 201", name, got.status, got.body)
+		if got.Status != http.StatusCreated {
+			t.Errorf("%s: response = %d %s, want 201", name, got.Status, got.Body)
 		}
 	}
 }
@@ -116,11 +116,11 @@ func TestRegisterRefusesBadInput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			got := s.post(t, "/register", test.body)
 
-			if got.status != http.StatusBadRequest || got.Success || string(got.Data) != "null" {
-				t.Errorf("response = %d %s, want a 400 failure", got.status, got.body)
+			if got.Status != http.StatusBadRequest || got.Success || string(got.Data) != "null" {
+				t.Errorf("response = %d %s, want a 400 failure", got.Status, got.Body)
 			}
-			if got.errorMessage() != test.want {
-				t.Errorf("error = %q, want %q", got.errorMessage(), test.want)
+			if got.ErrorMessage() != test.want {
+				t.Errorf("error = %q, want %q", got.ErrorMessage(), test.want)
 			}
 		})
 	}
@@ -130,15 +130,15 @@ const emailTaken = "email is already registered"
 
 func TestRegisterRefusesADuplicateEmailInAnyCase(t *testing.T) {
 	s := newService(t)
-	if first := s.register(t, "ada@example.com", testPassword); first.status != http.StatusCreated {
-		t.Fatalf("first response = %d %s, want 201", first.status, first.body)
+	if first := s.register(t, "ada@example.com", testPassword); first.Status != http.StatusCreated {
+		t.Fatalf("first response = %d %s, want 201", first.Status, first.Body)
 	}
 
 	for _, email := range []string{"ada@example.com", " ADA@Example.com "} {
 		got := s.register(t, email, "another password")
 
-		if got.status != http.StatusConflict || got.errorMessage() != emailTaken {
-			t.Errorf("%q: response = %d %s, want 409 %q", email, got.status, got.body, emailTaken)
+		if got.Status != http.StatusConflict || got.ErrorMessage() != emailTaken {
+			t.Errorf("%q: response = %d %s, want 409 %q", email, got.Status, got.Body, emailTaken)
 		}
 	}
 }
@@ -152,7 +152,7 @@ func TestConcurrentRegistrationsOfOneEmailCreateOneAccount(t *testing.T) {
 	for range attempts {
 		go func() {
 			<-start
-			statuses <- s.register(t, "ada@example.com", testPassword).status
+			statuses <- s.register(t, "ada@example.com", testPassword).Status
 		}()
 	}
 	close(start)
@@ -172,8 +172,8 @@ func TestRegisterLogsUnexpectedFailuresAndHidesThem(t *testing.T) {
 
 	got := s.register(t, "ada@example.com", testPassword)
 
-	if got.status != http.StatusInternalServerError || got.errorMessage() != "something went wrong" {
-		t.Errorf("response = %d %s, want a generic 500", got.status, got.body)
+	if got.Status != http.StatusInternalServerError || got.ErrorMessage() != "something went wrong" {
+		t.Errorf("response = %d %s, want a generic 500", got.Status, got.Body)
 	}
 	logs := s.logs.String()
 	if !strings.Contains(logs, "closed pool") {
@@ -195,8 +195,8 @@ func TestPasswordAppearsInNoResponseOrLog(t *testing.T) {
 	}
 
 	for _, got := range replies {
-		if strings.Contains(got.body, testPassword) || strings.Contains(got.body, "$argon2id$") {
-			t.Errorf("body = %s, must not hold the password or its hash", got.body)
+		if strings.Contains(got.Body, testPassword) || strings.Contains(got.Body, "$argon2id$") {
+			t.Errorf("body = %s, must not hold the password or its hash", got.Body)
 		}
 	}
 	if logs := s.logs.String(); strings.Contains(logs, testPassword) || strings.Contains(logs, "$argon2id$") {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sboy99/logigo/contracts/events"
+	"github.com/sboy99/logigo/platform/servicetest"
 )
 
 // awaitBlockedInsert returns once a statement is waiting for a lock in the test's
@@ -19,7 +20,7 @@ func (s service) awaitBlockedInsert(t *testing.T) {
 
 	const query = `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO accounts%')`
-	ctx, cancel := context.WithTimeout(t.Context(), deliveryTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), servicetest.DeliveryTimeout)
 	defer cancel()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -84,7 +85,7 @@ func TestAClientLeavingDuringTheSaveStillGetsItsAccountAnnounced(t *testing.T) {
 	if event.Email != "ada@example.com" {
 		t.Errorf("event email = %q, want ada@example.com", event.Email)
 	}
-	if got := s.login(t, "ada@example.com", testPassword); got.status != http.StatusOK {
-		t.Errorf("login = %d %s, want 200", got.status, got.body)
+	if got := s.login(t, "ada@example.com", testPassword); got.Status != http.StatusOK {
+		t.Errorf("login = %d %s, want 200", got.Status, got.Body)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/platform/messaging/membus"
+	"github.com/sboy99/logigo/platform/servicetest"
 	"github.com/sboy99/logigo/services/user"
 )
 
@@ -25,7 +26,7 @@ func deps(t *testing.T, db *pgxpool.Pool) user.Deps {
 		DB:              db,
 		Subscriber:      membus.New(logger),
 		Logger:          logger,
-		VerificationKey: newKey(t).Public().(ed25519.PublicKey),
+		VerificationKey: servicetest.NewKey(t).Public().(ed25519.PublicKey),
 	}
 }
 
@@ -36,7 +37,7 @@ func TestNewFailsWhenTheDatabaseIsUnreachable(t *testing.T) {
 		t.Fatalf("open pool: %v", err)
 	}
 	t.Cleanup(db.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), databaseTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), servicetest.DatabaseTimeout)
 	defer cancel()
 
 	_, err = user.New(ctx, deps(t, db))

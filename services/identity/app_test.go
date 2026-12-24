@@ -10,20 +10,21 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sboy99/logigo/platform/servicetest"
 	"github.com/sboy99/logigo/services/identity"
 )
 
 func TestNewKeepsAccountsAlreadyInTheDatabase(t *testing.T) {
 	first := newService(t)
-	if got := first.register(t, "ada@example.com", testPassword); got.status != http.StatusCreated {
-		t.Fatalf("response = %d %s, want 201", got.status, got.body)
+	if got := first.register(t, "ada@example.com", testPassword); got.Status != http.StatusCreated {
+		t.Fatalf("response = %d %s, want 201", got.Status, got.Body)
 	}
 
 	// A second start on the same database has no migrations left to apply.
 	restarted := serve(t, first.db)
 
-	if got := restarted.register(t, "ada@example.com", testPassword); got.status != http.StatusConflict {
-		t.Errorf("response = %d %s, want 409", got.status, got.body)
+	if got := restarted.register(t, "ada@example.com", testPassword); got.Status != http.StatusConflict {
+		t.Errorf("response = %d %s, want 409", got.Status, got.Body)
 	}
 }
 
@@ -34,7 +35,7 @@ func TestNewFailsWhenTheDatabaseIsUnreachable(t *testing.T) {
 		t.Fatalf("open pool: %v", err)
 	}
 	t.Cleanup(db.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), databaseTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), servicetest.DatabaseTimeout)
 	defer cancel()
 
 	_, err = identity.New(ctx, identity.Deps{DB: db, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))})

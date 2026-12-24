@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,8 +17,6 @@ import (
 // databaseURLVar is the variable the program reads too. The tests use only its
 // server and credentials: each makes a database of its own.
 const databaseURLVar = "IDENTITY_DATABASE_URL"
-
-const databaseTimeout = 30 * time.Second
 
 // newDatabase returns a pool on an empty database of the test's own.
 func newDatabase(t *testing.T) *pgxpool.Pool {
@@ -73,26 +70,13 @@ func newSigningKey(t *testing.T) ed25519.PrivateKey {
 	return servicetest.NewKey(t)
 }
 
-// envelope is the shape of every Identity response.
-type envelope = servicetest.Envelope
-
-type response struct {
-	status int
-	body   string
-	envelope
-}
-
-// errorMessage returns the envelope's error, or "" if it is null.
-func (r response) errorMessage() string {
-	return r.ErrorMessage()
-}
+type response = servicetest.Response
 
 // post sends body and decodes the reply. It is safe to call from any goroutine.
 func (s service) post(t *testing.T, path, body string) response {
 	t.Helper()
 
-	status, raw, got := servicetest.Call(t, http.MethodPost, s.url+path, "", body)
-	return response{status: status, body: raw, envelope: got}
+	return servicetest.Call(t, http.MethodPost, s.url+path, "", body)
 }
 
 func (s service) register(t *testing.T, email, password string) response {

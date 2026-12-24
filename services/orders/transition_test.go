@@ -23,7 +23,7 @@ func (s service) restarted(t *testing.T, options ...membus.Option) service {
 func (s service) wantLogged(t *testing.T, parts ...string) {
 	t.Helper()
 
-	lines := s.errorLines()
+	lines := s.logs.ErrorLines()
 	if len(lines) != 1 {
 		t.Fatalf("errors = %v, want one", lines)
 	}
@@ -123,7 +123,7 @@ func wantArrival(t *testing.T, past history, event string) {
 	}
 	if !allowed && !duplicate {
 		s.wantLogged(t, `"event_id":"`+eventID+`"`, "not allowed")
-	} else if lines := s.errorLines(); len(lines) != 0 {
+	} else if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -158,7 +158,7 @@ func TestARepeatedEventChangesNothing(t *testing.T) {
 			if got := len(s.paidOrders(t)) + len(paid); got != test.paid {
 				t.Errorf("published %d order.paid, want %d", got, test.paid)
 			}
-			if lines := later.errorLines(); len(lines) != 0 {
+			if lines := later.logs.ErrorLines(); len(lines) != 0 {
 				t.Errorf("errors = %v, want none", lines)
 			}
 		})
@@ -180,7 +180,7 @@ func TestEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
 	if len(paid) != 2 || paid[0].EventID != paid[1].EventID {
 		t.Errorf("delivered order.paid %+v, want one event twice", paid)
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -201,7 +201,7 @@ func TestShipmentEventsTheBusDuplicatesAreAppliedOnce(t *testing.T) {
 		if status := twice.view(t, userID, booked.ID).Status; status != step.status {
 			t.Errorf("status = %q, want %s", status, step.status)
 		}
-		if lines := twice.errorLines(); len(lines) != 0 {
+		if lines := twice.logs.ErrorLines(); len(lines) != 0 {
 			t.Errorf("errors = %v, want none", lines)
 		}
 	}
@@ -225,7 +225,7 @@ func TestCopiesOfAPaymentHandledAtOnceMoveTheOrderOnce(t *testing.T) {
 	if len(paid) != 1 {
 		t.Errorf("published %d order.paid, want 1", len(paid))
 	}
-	if lines := s.errorLines(); len(lines) != 0 {
+	if lines := s.logs.ErrorLines(); len(lines) != 0 {
 		t.Errorf("errors = %v, want none", lines)
 	}
 }
@@ -256,7 +256,7 @@ func TestOpposingPaymentsAtOnceApplyOnlyOne(t *testing.T) {
 		}
 	}
 	// The loser of each pair is refused.
-	if got := len(s.errorLines()); got != orderCount {
+	if got := len(s.logs.ErrorLines()); got != orderCount {
 		t.Errorf("logged %d errors, want %d", got, orderCount)
 	}
 }

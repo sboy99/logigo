@@ -11,9 +11,8 @@ import (
 	"uuid"
 
 	"github.com/sboy99/logigo/contracts/events"
+	"github.com/sboy99/logigo/platform/servicetest"
 )
-
-const deliveryTimeout = 10 * time.Second
 
 // subscribe returns the channel that receives every user.registered payload.
 func (s service) subscribe(t *testing.T) <-chan []byte {
@@ -37,7 +36,7 @@ func receive[T any](t *testing.T, values <-chan T) T {
 	select {
 	case value := <-values:
 		return value
-	case <-time.After(deliveryTimeout):
+	case <-time.After(servicetest.DeliveryTimeout):
 		t.Fatal("nothing arrived")
 		panic("unreachable")
 	}
@@ -50,8 +49,8 @@ func TestRegisterPublishesUserRegistered(t *testing.T) {
 
 	got := s.register(t, " Ada@Example.com ", testPassword)
 
-	if got.status != http.StatusCreated {
-		t.Fatalf("response = %d %s, want 201", got.status, got.body)
+	if got.Status != http.StatusCreated {
+		t.Fatalf("response = %d %s, want 201", got.Status, got.Body)
 	}
 	var created account
 	if err := json.Unmarshal(got.Data, &created); err != nil {
@@ -103,11 +102,7 @@ func (s service) onRegistered(t *testing.T, handle func()) {
 func (s service) close(t *testing.T) {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(t.Context(), deliveryTimeout)
-	defer cancel()
-	if err := s.bus.Close(ctx); err != nil {
-		t.Fatalf("close the bus: %v", err)
-	}
+	servicetest.CloseBus(t, s.bus)
 }
 
 func TestRegisterDoesNotWaitForSubscribers(t *testing.T) {
@@ -117,7 +112,7 @@ func TestRegisterDoesNotWaitForSubscribers(t *testing.T) {
 	s.onRegistered(t, func() { <-release })
 
 	statuses := make(chan int, 1)
-	go func() { statuses <- s.register(t, "ada@example.com", testPassword).status }()
+	go func() { statuses <- s.register(t, "ada@example.com", testPassword).Status }()
 
 	if status := receive(t, statuses); status != http.StatusCreated {
 		t.Errorf("status = %d, want 201", status)
@@ -164,8 +159,8 @@ func TestABadHandlerIsLoggedAndContained(t *testing.T) {
 	payloads := s.subscribe(t)
 
 	for _, email := range []string{"ada@example.com", "bob@example.com"} {
-		if got := s.register(t, email, testPassword); got.status != http.StatusCreated {
-			t.Fatalf("%s: response = %d %s, want 201", email, got.status, got.body)
+		if got := s.register(t, email, testPassword); got.Status != http.StatusCreated {
+			t.Fatalf("%s: response = %d %s, want 201", email, got.Status, got.Body)
 		}
 		receive(t, payloads)
 	}
@@ -190,8 +185,8 @@ func TestARefusedRegistrationPublishesNothing(t *testing.T) {
 		s.register(t, "not an email", testPassword),
 		s.register(t, "bob@example.com", "short"),
 	} {
-		if got.status == http.StatusCreated {
-			t.Errorf("response = %d %s, want a refusal", got.status, got.body)
+		if got.Status == http.StatusCreated {
+			t.Errorf("response = %d %s, want a refusal", got.Status, got.Body)
 		}
 	}
 	s.close(t) // every delivery has now happened
@@ -206,7 +201,7 @@ func TestUserRegisteredIsPublishedAfterTheAccountIsSaved(t *testing.T) {
 	statuses := make(chan int, 1)
 	s.onRegistered(t, func() {
 		// Only a saved account can make this a conflict.
-		statuses <- s.register(t, "ada@example.com", testPassword).status
+		statuses <- s.register(t, "ada@example.com", testPassword).Status
 	})
 
 	s.register(t, "ada@example.com", testPassword)
@@ -222,8 +217,8 @@ func TestRegisterSucceedsAndLogsWhenPublishingFails(t *testing.T) {
 
 	got := s.register(t, "ada@example.com", testPassword)
 
-	if got.status != http.StatusCreated {
-		t.Fatalf("response = %d %s, want 201", got.status, got.body)
+	if got.Status != http.StatusCreated {
+		t.Fatalf("response = %d %s, want 201", got.Status, got.Body)
 	}
 	var created account
 	if err := json.Unmarshal(got.Data, &created); err != nil {

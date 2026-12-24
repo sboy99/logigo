@@ -36,7 +36,7 @@ func TestNewFailsWhenTheDatabaseIsUnreachable(t *testing.T) {
 		t.Fatalf("open pool: %v", err)
 	}
 	t.Cleanup(db.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), databaseTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), servicetest.DatabaseTimeout)
 	defer cancel()
 
 	_, err = orders.New(ctx, deps(t, db))

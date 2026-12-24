@@ -10,6 +10,7 @@ import (
 
 	"github.com/sboy99/logigo/contracts/events"
 	"github.com/sboy99/logigo/platform/messaging"
+	"github.com/sboy99/logigo/platform/servicetest"
 	"github.com/sboy99/logigo/services/orders"
 )
 
@@ -71,7 +72,7 @@ func TestAStuckDatabaseDoesNotHoldAPaymentForEver(t *testing.T) {
 	s.succeed(t, event)
 	s.close(t)
 
-	if waited := time.Since(started); waited > deliveryTimeout/2 {
+	if waited := time.Since(started); waited > servicetest.DeliveryTimeout/2 {
 		t.Errorf("the delivery took %v, want it bounded", waited)
 	}
 	s.wantLogged(t, `"event_id":"`+event.EventID.String()+`"`, "context deadline exceeded")

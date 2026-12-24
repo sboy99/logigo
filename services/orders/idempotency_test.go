@@ -209,7 +209,7 @@ func TestTheSameBookingSentTwiceAtOnceMakesOneOrder(t *testing.T) {
 	}
 	sending.Wait()
 
-	slices.SortFunc(answers, func(a, b response) int { return b.status - a.status })
+	slices.SortFunc(answers, func(a, b response) int { return b.Status - a.Status })
 	first := readOrder(t, answers[0], http.StatusCreated)
 	if second := readOrder(t, answers[1], http.StatusOK); second != first {
 		t.Errorf("orders = %+v and %+v, want one", first, second)
@@ -233,7 +233,7 @@ func TestARepeatThatFailsAfterTheFirstWasSavedAnswersThatOrder(t *testing.T) {
 			again := readOrder(t, second, http.StatusOK)
 
 			if again != readOrder(t, first, http.StatusCreated) {
-				t.Errorf("repeat = %s, want the order in %s", second.body, first.body)
+				t.Errorf("repeat = %s, want the order in %s", second.Body, first.Body)
 			}
 			if published := s.created(t); len(published) != 1 {
 				t.Errorf("published = %+v, want one order.created", published)

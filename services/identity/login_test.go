@@ -30,8 +30,8 @@ func (s service) registered(t *testing.T, email string) account {
 	t.Helper()
 
 	got := s.register(t, email, testPassword)
-	if got.status != http.StatusCreated {
-		t.Fatalf("register = %d %s, want 201", got.status, got.body)
+	if got.Status != http.StatusCreated {
+		t.Fatalf("register = %d %s, want 201", got.Status, got.Body)
 	}
 	var created account
 	if err := json.Unmarshal(got.Data, &created); err != nil {
@@ -45,8 +45,8 @@ func (s service) loggedIn(t *testing.T, email string) login {
 	t.Helper()
 
 	got := s.login(t, email, testPassword)
-	if got.status != http.StatusOK || !got.Success {
-		t.Fatalf("login = %d %s, want a 200 success", got.status, got.body)
+	if got.Status != http.StatusOK || !got.Success {
+		t.Fatalf("login = %d %s, want a 200 success", got.Status, got.Body)
 	}
 	var session login
 	if err := json.Unmarshal(got.Data, &session); err != nil {
@@ -125,8 +125,8 @@ func TestLoginAnswersAWrongPasswordAndAnUnknownEmailAlike(t *testing.T) {
 
 	const want = `{"success":false,"data":null,"error":"email or password is wrong"}` + "\n"
 	for name, got := range map[string]response{"wrong password": wrongPassword, "unknown email": unknownEmail} {
-		if got.status != http.StatusUnauthorized || got.body != want {
-			t.Errorf("%s: response = %d %s, want 401 %s", name, got.status, got.body, want)
+		if got.Status != http.StatusUnauthorized || got.Body != want {
+			t.Errorf("%s: response = %d %s, want 401 %s", name, got.Status, got.Body, want)
 		}
 	}
 }
@@ -150,8 +150,8 @@ func TestLoginRefusesBadInput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			got := s.post(t, "/login", test.body)
 
-			if got.status != http.StatusBadRequest || got.errorMessage() != test.want {
-				t.Errorf("response = %d %s, want 400 %q", got.status, got.body, test.want)
+			if got.Status != http.StatusBadRequest || got.ErrorMessage() != test.want {
+				t.Errorf("response = %d %s, want 400 %q", got.Status, got.Body, test.want)
 			}
 		})
 	}
