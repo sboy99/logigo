@@ -398,20 +398,7 @@ func TestTheLimitHoldsWhenAddressesAreAddedAtOnce(t *testing.T) {
 	for range attempts {
 		ready.Go(func() {
 			<-start
-			// Not s.call, which may stop the test from this goroutine.
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.url+"/addresses", strings.NewReader(home))
-			if err != nil {
-				t.Errorf("request: %v", err)
-				return
-			}
-			req.Header.Set("Authorization", authorization)
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Errorf("POST /addresses: %v", err)
-				return
-			}
-			defer res.Body.Close()
-			statuses <- res.StatusCode
+			statuses <- s.call(t, http.MethodPost, "/addresses", authorization, home).status
 		})
 	}
 	close(start)
