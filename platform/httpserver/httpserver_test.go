@@ -325,3 +325,59 @@ func TestAPanicAfterTheAnswerStartedCutsTheConnection(t *testing.T) {
 		t.Errorf("reply = %+v, want a broken connection", got)
 	}
 }
+
+func TestTheRequestAndLaterDrainsShareOneShutdownTimeout(t *testing.T) {
+	const timeout, held = time.Second, 200 * time.Millisecond
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	router := httpserver.NewRouter(discard)
+	router.Get("/slow", func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release
+	})
+	listener := watch(listen(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var started time.Time
+	var left time.Duration
+	drain := func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		left = deadline.Sub(started)
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- httpserver.Run(ctx, listener, router, timeout, drain) }()
+	replies := make(chan reply, 1)
+	go func() { replies <- get("http://" + listener.Addr().String() + "/slow") }()
+	<-entered
+
+	started = time.Now()
+	cancel()
+	<-listener.closed
+	time.Sleep(held) // the request's share of the budget
+	close(release)
+
+	if err := <-result; err != nil {
+		t.Fatalf("Run returned %v, want nil", err)
+	}
+	// A budget of its own would end timeout after the requests did.
+	if left <= 0 || left >= timeout+held/2 {
+		t.Errorf("the drain's deadline is %v after shutdown began, want %v", left, timeout)
+	}
+	<-replies
+}
+
+func TestRunDrainsAndReportsTheFailureWhenServingFails(t *testing.T) {
+	listener := listen(t)
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	failed := errors.New("drain failed")
+
+	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(discard), testShutdownTimeout,
+		func(context.Context) error { return failed })
+
+	if !errors.Is(err, net.ErrClosed) || !errors.Is(err, failed) {
+		t.Errorf("Run returned %v, want both failures", err)
+	}
+}

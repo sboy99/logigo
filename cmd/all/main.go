@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -77,21 +76,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("listening", "address", listener.Addr().String())
 
-	// The server has stopped by the time the bus drains, so no request can add
-	// to what is pending. Drain even if the server failed.
-	serveErr := httpserver.Run(ctx, listener, router, cfg.ShutdownTimeout)
-	if err := errors.Join(serveErr, drain(bus, cfg.ShutdownTimeout)); err != nil {
+	// The bus drains once the server has stopped, so no request can add to what
+	// is pending, and within the same timeout.
+	if err := httpserver.Run(ctx, listener, router, cfg.ShutdownTimeout, bus.Close); err != nil {
 		return err
 	}
 	logger.Info("shutdown complete")
 	return nil
-}
-
-// drain waits for the pending event deliveries, for at most timeout.
-func drain(bus *membus.Bus, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	return bus.Close(ctx)
 }
 
 // addIdentity starts the Identity service and adds its routes to router.
