@@ -71,6 +71,39 @@ func (r *Repository) FindAddress(ctx context.Context, userID, addressID uuid.UUI
 	return toAddress(row), nil
 }
 
+// UpdateAddress replaces the fields of the user's address that has its id.
+func (r *Repository) UpdateAddress(ctx context.Context, userID uuid.UUID, address profile.Address) error {
+	updated, err := r.queries.UpdateAddress(ctx, sqlcgen.UpdateAddressParams{
+		ID:          address.ID,
+		UserID:      userID,
+		Label:       address.Label,
+		Line1:       address.Line1,
+		Line2:       address.Line2,
+		City:        address.City,
+		PostalCode:  address.PostalCode,
+		CountryCode: address.CountryCode,
+	})
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return profile.ErrAddressNotFound
+	}
+	return nil
+}
+
+// DeleteAddress removes the user's address with the id.
+func (r *Repository) DeleteAddress(ctx context.Context, userID, addressID uuid.UUID) error {
+	deleted, err := r.queries.DeleteAddress(ctx, sqlcgen.DeleteAddressParams{ID: addressID, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return profile.ErrAddressNotFound
+	}
+	return nil
+}
+
 // toAddress turns a row into the Repository's terms. The queries select the same
 // columns, so their rows convert to one another.
 func toAddress(row sqlcgen.FindAddressRow) profile.Address {

@@ -101,10 +101,8 @@ func (h *Handler) viewAddress(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	addressID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		// No address has such an id.
-		h.refuse(w, r, failed, profile.ErrAddressNotFound)
+	addressID, ok := h.addressID(w, r, failed)
+	if !ok {
 		return
 	}
 
@@ -114,4 +112,62 @@ func (h *Handler) viewAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteData(w, http.StatusOK, newAddressBody(found))
+}
+
+// editAddress replaces one of the caller's addresses. It runs behind
+// auth.Require.
+func (h *Handler) editAddress(w http.ResponseWriter, r *http.Request) {
+	const failed = "edit address failed"
+	userID, ok := h.caller(w, r, failed)
+	if !ok {
+		return
+	}
+	addressID, ok := h.addressID(w, r, failed)
+	if !ok {
+		return
+	}
+	fields, err := readAddress(w, r)
+	if err != nil {
+		httpserver.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	edited, err := h.profiles.EditAddress(r.Context(), userID, addressID, fields)
+	if err != nil {
+		h.refuse(w, r, failed, err)
+		return
+	}
+	httpserver.WriteData(w, http.StatusOK, newAddressBody(edited))
+}
+
+// deleteAddress removes one of the caller's addresses. It runs behind
+// auth.Require.
+func (h *Handler) deleteAddress(w http.ResponseWriter, r *http.Request) {
+	const failed = "delete address failed"
+	userID, ok := h.caller(w, r, failed)
+	if !ok {
+		return
+	}
+	addressID, ok := h.addressID(w, r, failed)
+	if !ok {
+		return
+	}
+
+	if err := h.profiles.DeleteAddress(r.Context(), userID, addressID); err != nil {
+		h.refuse(w, r, failed, err)
+		return
+	}
+	httpserver.WriteData(w, http.StatusOK, nil)
+}
+
+// addressID returns the address id in the path. If it reports false, it has
+// already answered.
+func (h *Handler) addressID(w http.ResponseWriter, r *http.Request, message string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		// No address has such an id.
+		h.refuse(w, r, message, profile.ErrAddressNotFound)
+		return uuid.UUID{}, false
+	}
+	return id, true
 }

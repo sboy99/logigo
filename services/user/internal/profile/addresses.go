@@ -42,3 +42,26 @@ func (s *Service) Address(ctx context.Context, userID, addressID uuid.UUID) (Add
 	}
 	return found, nil
 }
+
+// EditAddress replaces one of the user's addresses, under the same rules as
+// AddAddress. It returns an *InvalidAddressError or ErrAddressNotFound.
+func (s *Service) EditAddress(ctx context.Context, userID, addressID uuid.UUID, fields AddressFields) (Address, error) {
+	checked, err := fields.checked()
+	if err != nil {
+		return Address{}, err
+	}
+	address := Address{ID: addressID, AddressFields: checked}
+	if err := s.repository.UpdateAddress(ctx, userID, address); err != nil {
+		return Address{}, fmt.Errorf("update address: %w", err)
+	}
+	return address, nil
+}
+
+// DeleteAddress removes one of the user's addresses, or returns
+// ErrAddressNotFound.
+func (s *Service) DeleteAddress(ctx context.Context, userID, addressID uuid.UUID) error {
+	if err := s.repository.DeleteAddress(ctx, userID, addressID); err != nil {
+		return fmt.Errorf("delete address: %w", err)
+	}
+	return nil
+}

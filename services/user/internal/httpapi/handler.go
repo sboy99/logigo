@@ -36,6 +36,8 @@ func (h *Handler) Routes(router chi.Router) {
 		router.Post("/addresses", h.addAddress)
 		router.Get("/addresses", h.listAddresses)
 		router.Get("/addresses/{id}", h.viewAddress)
+		router.Put("/addresses/{id}", h.editAddress)
+		router.Delete("/addresses/{id}", h.deleteAddress)
 	})
 }
 
