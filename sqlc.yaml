@@ -35,3 +35,22 @@ sql:
             go_type:
               import: time
               type: Time
+  - name: orders
+    engine: postgresql
+    schema: services/orders/migrations
+    queries: services/orders/internal/postgres/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: services/orders/internal/postgres/sqlcgen
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        overrides:
+          - db_type: uuid
+            go_type:
+              import: uuid
+              type: UUID
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time

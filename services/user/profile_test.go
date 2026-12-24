@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/sboy99/logigo/platform/servicetest"
 )
 
 type profile struct {
@@ -18,8 +20,8 @@ type profile struct {
 func readProfile(t *testing.T, got response) profile {
 	t.Helper()
 
-	if got.status != http.StatusOK || !got.Success {
-		t.Fatalf("response = %d %s, want a 200 success", got.status, got.body)
+	if got.Status != http.StatusOK || !got.Success {
+		t.Fatalf("response = %d %s, want a 200 success", got.Status, got.Body)
 	}
 	var data profile
 	if err := json.Unmarshal(got.Data, &data); err != nil {
@@ -51,8 +53,8 @@ func TestProfileIsNotReadyBeforeTheRegistrationArrives(t *testing.T) {
 
 	got := s.profileOf(t, uuid.NewV7())
 
-	if got.status != http.StatusNotFound || got.errorMessage() != "not ready yet" || string(got.Data) != "null" {
-		t.Errorf(`response = %d %s, want 404 "not ready yet"`, got.status, got.body)
+	if got.Status != http.StatusNotFound || got.ErrorMessage() != "not ready yet" || string(got.Data) != "null" {
+		t.Errorf(`response = %d %s, want 404 "not ready yet"`, got.Status, got.Body)
 	}
 }
 
@@ -65,15 +67,15 @@ func TestProfileRefusesEveryTokenButAValidOne(t *testing.T) {
 	tests := map[string]string{
 		"no header":   "",
 		"not a token": "Bearer not-a-token",
-		"expired":     "Bearer " + token(t, s.key, event.UserID, -time.Second),
-		"wrong key":   "Bearer " + token(t, newKey(t), event.UserID, time.Hour),
+		"expired":     "Bearer " + servicetest.Token(t, s.key, event.UserID, -time.Second),
+		"wrong key":   "Bearer " + servicetest.Token(t, servicetest.NewKey(t), event.UserID, time.Hour),
 	}
 	for name, authorization := range tests {
 		t.Run(name, func(t *testing.T) {
 			got := s.get(t, "/profile", authorization)
 
-			if got.status != http.StatusUnauthorized || string(got.Data) != "null" {
-				t.Errorf("response = %d %s, want 401", got.status, got.body)
+			if got.Status != http.StatusUnauthorized || string(got.Data) != "null" {
+				t.Errorf("response = %d %s, want 401", got.Status, got.Body)
 			}
 		})
 	}

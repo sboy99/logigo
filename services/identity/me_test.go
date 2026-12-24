@@ -36,8 +36,8 @@ func (s service) me(t *testing.T, authorization string) response {
 	if err != nil {
 		t.Fatalf("read body: %v", err)
 	}
-	got := response{status: res.StatusCode, body: string(raw)}
-	if err := json.Unmarshal(raw, &got.envelope); err != nil {
+	got := response{Status: res.StatusCode, Body: string(raw)}
+	if err := json.Unmarshal(raw, &got.Envelope); err != nil {
 		t.Fatalf("body %q is not an envelope: %v", raw, err)
 	}
 	return got
@@ -53,8 +53,8 @@ func TestMeAnswersWithTheCallersOwnAccount(t *testing.T) {
 	for _, scheme := range []string{"Bearer", "bearer"} {
 		got := s.me(t, scheme+" "+session.Token)
 
-		if got.status != http.StatusOK || !got.Success {
-			t.Fatalf("%s: response = %d %s, want a 200 success", scheme, got.status, got.body)
+		if got.Status != http.StatusOK || !got.Success {
+			t.Fatalf("%s: response = %d %s, want a 200 success", scheme, got.Status, got.Body)
 		}
 		var own account
 		if err := json.Unmarshal(got.Data, &own); err != nil {
@@ -125,8 +125,8 @@ func TestMeRefusesEveryTokenButAValidOne(t *testing.T) {
 	inAnHour := time.Now().Add(time.Hour).Unix()
 	claims := map[string]any{"sub": created.ID, "exp": inAnHour}
 	// The forger itself is sound, so a refusal below is about what was changed.
-	if got := s.me(t, "Bearer "+forge(t, "EdDSA", claims, signed)); got.status != http.StatusOK {
-		t.Fatalf("forged but valid token: response = %d %s, want 200", got.status, got.body)
+	if got := s.me(t, "Bearer "+forge(t, "EdDSA", claims, signed)); got.Status != http.StatusOK {
+		t.Fatalf("forged but valid token: response = %d %s, want 200", got.Status, got.Body)
 	}
 
 	tests := map[string]string{
@@ -161,8 +161,8 @@ func TestMeRefusesEveryTokenButAValidOne(t *testing.T) {
 			got := s.me(t, authorization)
 
 			const want = "missing or invalid token"
-			if got.status != http.StatusUnauthorized || got.errorMessage() != want || string(got.Data) != "null" {
-				t.Errorf("response = %d %s, want 401 %q", got.status, got.body, want)
+			if got.Status != http.StatusUnauthorized || got.ErrorMessage() != want || string(got.Data) != "null" {
+				t.Errorf("response = %d %s, want 401 %q", got.Status, got.Body, want)
 			}
 		})
 	}

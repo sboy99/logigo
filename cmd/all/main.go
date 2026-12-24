@@ -21,6 +21,7 @@ import (
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
+	"github.com/sboy99/logigo/services/orders"
 	"github.com/sboy99/logigo/services/user"
 )
 
@@ -28,6 +29,7 @@ const (
 	serviceName  = "all"
 	identityName = "identity"
 	userName     = "user"
+	ordersName   = "orders"
 
 	// startupTimeout bounds reaching the databases and migrating them.
 	startupTimeout = 30 * time.Second
@@ -60,26 +62,16 @@ func run(cfg settings, logger *slog.Logger) error {
 	// server is reachable is missed.
 	ctx := cancelOnSignal(logger, cfg.ShutdownTimeout)
 
-	identityDB, err := pgxpool.New(ctx, cfg.identityDatabaseURL)
+	dbs, err := openDatabases(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("invalid %s: %w", identityDatabaseURLVar, err)
+		return err
 	}
-	defer identityDB.Close()
-	userDB, err := pgxpool.New(ctx, cfg.userDatabaseURL)
-	if err != nil {
-		return fmt.Errorf("invalid %s: %w", userDatabaseURLVar, err)
-	}
-	defer userDB.Close()
+	defer dbs.close()
 
 	bus := membus.New(logger, membus.DuplicateEvery(cfg.duplicateEvery))
 	router := httpserver.NewRouter(logger)
-	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
-		return fmt.Errorf("start %s: %w", identityName, err)
-	}
-	// User subscribes here, before the server listens, so it misses no
-	// registration.
-	if err := addUser(ctx, router, cfg, userDB, bus); err != nil {
-		return fmt.Errorf("start %s: %w", userName, err)
+	if err := addServices(ctx, router, cfg, dbs, bus); err != nil {
+		return err
 	}
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
@@ -94,6 +86,23 @@ func run(cfg settings, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("shutdown complete")
+	return nil
+}
+
+// addServices starts every service and adds its routes to router. Each
+// subscribes to its events here, before the server listens, so none is missed.
+func addServices(ctx context.Context, router chi.Router, cfg settings,
+	dbs databases, bus *membus.Bus) error {
+	if err := addIdentity(ctx, router, cfg, dbs.identity, bus); err != nil {
+		return fmt.Errorf("start %s: %w", identityName, err)
+	}
+	users, err := addUser(ctx, router, cfg, dbs.user, bus)
+	if err != nil {
+		return fmt.Errorf("start %s: %w", userName, err)
+	}
+	if err := addOrders(ctx, router, cfg, dbs.orders, bus, userAddresses{users: users}); err != nil {
+		return fmt.Errorf("start %s: %w", ordersName, err)
+	}
 	return nil
 }
 
@@ -116,9 +125,9 @@ func addIdentity(ctx context.Context, router chi.Router, cfg settings,
 	return nil
 }
 
-// addUser starts the User service and adds its routes to router.
+// addUser starts the User service, adds its routes to router and returns it.
 func addUser(ctx context.Context, router chi.Router, cfg settings,
-	db *pgxpool.Pool, subscriber messaging.Subscriber) error {
+	db *pgxpool.Pool, subscriber messaging.Subscriber) (*user.App, error) {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 
@@ -127,6 +136,28 @@ func addUser(ctx context.Context, router chi.Router, cfg settings,
 		Subscriber: subscriber,
 		Logger:     logging.New(os.Stdout, userName, cfg.LogLevel),
 		// User verifies tokens and must never be able to sign them.
+		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
+	})
+	if err != nil {
+		return nil, err
+	}
+	app.Routes(router)
+	return app, nil
+}
+
+// addOrders starts the Orders service and adds its routes to router.
+func addOrders(ctx context.Context, router chi.Router, cfg settings,
+	db *pgxpool.Pool, bus *membus.Bus, addresses orders.AddressLookup) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+
+	app, err := orders.New(ctx, orders.Deps{
+		DB:         db,
+		Publisher:  bus,
+		Subscriber: bus,
+		Addresses:  addresses,
+		Logger:     logging.New(os.Stdout, ordersName, cfg.LogLevel),
+		// Orders, like User, only verifies tokens.
 		VerificationKey: cfg.identitySigningKey.Public().(ed25519.PublicKey),
 	})
 	if err != nil {

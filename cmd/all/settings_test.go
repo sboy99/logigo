@@ -33,6 +33,7 @@ func setRequired(t *testing.T) {
 	t.Setenv(identityDatabaseURLVar, "postgres://localhost/identity")
 	t.Setenv(identitySigningKeyVar, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	t.Setenv(userDatabaseURLVar, "postgres://localhost/users")
+	t.Setenv(ordersDatabaseURLVar, "postgres://localhost/orders")
 	// Setenv first, so that the variable is restored after the test.
 	t.Setenv(duplicateEveryVar, "")
 	unset(t, duplicateEveryVar)
@@ -79,6 +80,8 @@ func TestLoadSettingsNamesAMissingOrInvalidSetting(t *testing.T) {
 		want  string
 	}{
 		"no user database": {func(t *testing.T) { unset(t, userDatabaseURLVar) }, "USER_DATABASE_URL is required"},
+		"no orders database": {func(t *testing.T) { unset(t, ordersDatabaseURLVar) },
+			"ORDERS_DATABASE_URL is required"},
 		"a negative number": {func(t *testing.T) { t.Setenv(duplicateEveryVar, "-1") },
 			"invalid EVENT_DUPLICATE_EVERY"},
 		"an empty number": {func(t *testing.T) { t.Setenv(duplicateEveryVar, "") },
@@ -95,5 +98,15 @@ func TestLoadSettingsNamesAMissingOrInvalidSetting(t *testing.T) {
 				t.Errorf("loadSettings returned %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestLoadSettingsReadsOrdersDatabase(t *testing.T) {
+	setRequired(t)
+
+	got, err := loadSettings()
+
+	if err != nil || got.ordersDatabaseURL != "postgres://localhost/orders" {
+		t.Errorf("ordersDatabaseURL = %q, %v, want the variable's value", got.ordersDatabaseURL, err)
 	}
 }
