@@ -13,6 +13,8 @@ const (
 	identityDatabaseURLVar = "IDENTITY_DATABASE_URL"
 	// identitySigningKeyVar holds a secret too.
 	identitySigningKeyVar = "IDENTITY_SIGNING_KEY"
+	// userDatabaseURLVar holds a secret, as identityDatabaseURLVar does.
+	userDatabaseURLVar = "USER_DATABASE_URL"
 )
 
 // settings is everything this program reads from the environment.
@@ -21,6 +23,7 @@ type settings struct {
 
 	identityDatabaseURL string
 	identitySigningKey  ed25519.PrivateKey
+	userDatabaseURL     string
 }
 
 // loadSettings reads the shared settings and those of each service. A missing or
@@ -30,7 +33,7 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	databaseURL, err := config.Require(identityDatabaseURLVar, asText)
+	identityURL, err := config.Require(identityDatabaseURLVar, asText)
 	if err != nil {
 		return settings{}, err
 	}
@@ -38,7 +41,16 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	return settings{Config: shared, identityDatabaseURL: databaseURL, identitySigningKey: signingKey}, nil
+	userURL, err := config.Require(userDatabaseURLVar, asText)
+	if err != nil {
+		return settings{}, err
+	}
+	return settings{
+		Config:              shared,
+		identityDatabaseURL: identityURL,
+		identitySigningKey:  signingKey,
+		userDatabaseURL:     userURL,
+	}, nil
 }
 
 // asText takes a value as it is, for one that is checked where it is used.
