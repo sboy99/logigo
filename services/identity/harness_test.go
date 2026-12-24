@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sboy99/logigo/platform/httpserver"
+	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
 )
 
@@ -100,6 +101,7 @@ type service struct {
 	url  string
 	db   *pgxpool.Pool
 	logs *logBuffer
+	bus  *membus.Bus
 }
 
 // newService builds Identity on a new database and serves its routes.
@@ -114,10 +116,9 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	t.Helper()
 
 	logs := &logBuffer{}
-	app, err := identity.New(t.Context(), identity.Deps{
-		DB:     db,
-		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
-	})
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	bus := membus.New(logger)
+	app, err := identity.New(t.Context(), identity.Deps{DB: db, Publisher: bus, Logger: logger})
 	if err != nil {
 		t.Fatalf("new identity: %v", err)
 	}
@@ -127,7 +128,7 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return service{url: server.URL, db: db, logs: logs}
+	return service{url: server.URL, db: db, logs: logs, bus: bus}
 }
 
 // envelope is the shape of every Identity response.

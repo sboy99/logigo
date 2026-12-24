@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 	"github.com/sboy99/logigo/platform/config"
 	"github.com/sboy99/logigo/platform/httpserver"
 	"github.com/sboy99/logigo/platform/logging"
+	"github.com/sboy99/logigo/platform/messaging"
+	"github.com/sboy99/logigo/platform/messaging/membus"
 	"github.com/sboy99/logigo/services/identity"
 )
 
@@ -62,8 +65,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	defer identityDB.Close()
 
+	bus := membus.New(logger)
 	router := httpserver.NewRouter()
-	if err := addIdentity(ctx, router, cfg, identityDB); err != nil {
+	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
 		return fmt.Errorf("start %s: %w", identityName, err)
 	}
 
@@ -73,21 +77,33 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("listening", "address", listener.Addr().String())
 
-	if err := httpserver.Run(ctx, listener, router, cfg.ShutdownTimeout); err != nil {
+	// The server has stopped by the time the bus drains, so no request can add
+	// to what is pending. Drain even if the server failed.
+	serveErr := httpserver.Run(ctx, listener, router, cfg.ShutdownTimeout)
+	if err := errors.Join(serveErr, drain(bus, cfg.ShutdownTimeout)); err != nil {
 		return err
 	}
 	logger.Info("shutdown complete")
 	return nil
 }
 
+// drain waits for the pending event deliveries, for at most timeout.
+func drain(bus *membus.Bus, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return bus.Close(ctx)
+}
+
 // addIdentity starts the Identity service and adds its routes to router.
-func addIdentity(ctx context.Context, router chi.Router, cfg config.Config, db *pgxpool.Pool) error {
+func addIdentity(ctx context.Context, router chi.Router, cfg config.Config,
+	db *pgxpool.Pool, publisher messaging.Publisher) error {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 
 	app, err := identity.New(ctx, identity.Deps{
-		DB:     db,
-		Logger: logging.New(os.Stdout, identityName, cfg.LogLevel),
+		DB:        db,
+		Publisher: publisher,
+		Logger:    logging.New(os.Stdout, identityName, cfg.LogLevel),
 	})
 	if err != nil {
 		return err

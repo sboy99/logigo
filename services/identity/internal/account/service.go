@@ -8,12 +8,14 @@ import (
 
 // Service carries out what a person can do with an account.
 type Service struct {
-	store Store
+	store     Store
+	announcer Announcer
 }
 
-// NewService returns a Service that keeps accounts in store.
-func NewService(store Store) *Service {
-	return &Service{store: store}
+// NewService returns a Service that keeps accounts in store and reports new ones
+// to announcer.
+func NewService(store Store, announcer Announcer) *Service {
+	return &Service{store: store, announcer: announcer}
 }
 
 // Register creates an account. It returns ErrInvalidEmail, ErrInvalidPassword or
@@ -34,5 +36,6 @@ func (s *Service) Register(ctx context.Context, email, password string) (Account
 	if err := s.store.Create(ctx, created); err != nil {
 		return Account{}, fmt.Errorf("create account: %w", err)
 	}
+	s.announcer.Registered(ctx, created)
 	return created, nil
 }

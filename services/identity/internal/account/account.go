@@ -24,3 +24,10 @@ type Store interface {
 	// to another account, however closely the two calls race.
 	Create(ctx context.Context, account Account) error
 }
+
+// Announcer tells the rest of the system what happens to accounts.
+type Announcer interface {
+	// Registered announces a saved account. It returns nothing because the
+	// registration stands either way: reporting a failure is the Announcer's job.
+	Registered(ctx context.Context, account Account)
+}
