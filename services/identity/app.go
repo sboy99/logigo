@@ -18,9 +18,9 @@ import (
 
 	"github.com/sboy99/logigo/platform/messaging"
 	"github.com/sboy99/logigo/services/identity/internal/account"
-	"github.com/sboy99/logigo/services/identity/internal/announce"
 	"github.com/sboy99/logigo/services/identity/internal/httpapi"
 	"github.com/sboy99/logigo/services/identity/internal/postgres"
+	"github.com/sboy99/logigo/services/identity/internal/producer"
 )
 
 //go:embed migrations/*.sql
@@ -55,8 +55,8 @@ func New(ctx context.Context, deps Deps) (*App, error) {
 	if err := migrate(ctx, deps.DB, deps.Logger); err != nil {
 		return nil, fmt.Errorf("migrate the identity database: %w", err)
 	}
-	announcer := announce.New(deps.Publisher, deps.Logger)
-	accounts := account.NewService(postgres.NewStore(deps.DB), announcer)
+	accountProducer := producer.New(deps.Publisher, deps.Logger)
+	accounts := account.NewService(postgres.NewRepository(deps.DB), accountProducer)
 	return &App{handler: httpapi.NewHandler(accounts, deps.SigningKey, deps.Logger)}, nil
 }
 

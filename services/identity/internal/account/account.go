@@ -31,8 +31,8 @@ type Credentials struct {
 	Password string
 }
 
-// Store keeps accounts.
-type Store interface {
+// Repository keeps accounts.
+type Repository interface {
 	// Create saves a new account. It returns ErrEmailTaken if the email belongs
 	// to another account, however closely the two calls race.
 	Create(ctx context.Context, account Account) error
@@ -42,9 +42,9 @@ type Store interface {
 	FindByID(ctx context.Context, id uuid.UUID) (Account, error)
 }
 
-// Announcer tells the rest of the system what happens to accounts.
-type Announcer interface {
+// Producer tells the rest of the system what happens to accounts.
+type Producer interface {
 	// Registered announces a saved account. It returns nothing because the
-	// registration stands either way: reporting a failure is the Announcer's job.
+	// registration stands either way: reporting a failure is the Producer's job.
 	Registered(ctx context.Context, account Account)
 }

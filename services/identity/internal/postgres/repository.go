@@ -19,21 +19,21 @@ const (
 	emailConstraint = "accounts_email_key"
 )
 
-// Store implements account.Store.
-type Store struct {
+// Repository implements account.Repository.
+type Repository struct {
 	queries *sqlcgen.Queries
 }
 
-var _ account.Store = (*Store)(nil)
+var _ account.Repository = (*Repository)(nil)
 
-// NewStore returns a Store that queries db.
-func NewStore(db sqlcgen.DBTX) *Store {
-	return &Store{queries: sqlcgen.New(db)}
+// NewRepository returns a Repository that queries db.
+func NewRepository(db sqlcgen.DBTX) *Repository {
+	return &Repository{queries: sqlcgen.New(db)}
 }
 
 // Create saves a new account.
-func (s *Store) Create(ctx context.Context, created account.Account) error {
-	err := s.queries.CreateAccount(ctx, sqlcgen.CreateAccountParams{
+func (r *Repository) Create(ctx context.Context, created account.Account) error {
+	err := r.queries.CreateAccount(ctx, sqlcgen.CreateAccountParams{
 		ID:           created.ID,
 		Email:        created.Email,
 		PasswordHash: created.PasswordHash,
@@ -46,17 +46,17 @@ func (s *Store) Create(ctx context.Context, created account.Account) error {
 }
 
 // FindByEmail returns the account with the email.
-func (s *Store) FindByEmail(ctx context.Context, email string) (account.Account, error) {
-	return found(s.queries.FindAccountByEmail(ctx, email))
+func (r *Repository) FindByEmail(ctx context.Context, email string) (account.Account, error) {
+	return found(r.queries.FindAccountByEmail(ctx, email))
 }
 
 // FindByID returns the account with the id.
-func (s *Store) FindByID(ctx context.Context, id uuid.UUID) (account.Account, error) {
-	row, err := s.queries.FindAccountByID(ctx, id)
+func (r *Repository) FindByID(ctx context.Context, id uuid.UUID) (account.Account, error) {
+	row, err := r.queries.FindAccountByID(ctx, id)
 	return found(sqlcgen.FindAccountByEmailRow(row), err)
 }
 
-// found turns the outcome of a query for one account into the Store's terms.
+// found turns the outcome of a query for one account into the Repository's terms.
 // The queries select the same columns, so their rows convert to one another.
 func found(row sqlcgen.FindAccountByEmailRow, err error) (account.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {

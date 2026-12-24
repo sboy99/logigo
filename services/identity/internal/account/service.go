@@ -15,17 +15,17 @@ const saveTimeout = 10 * time.Second
 
 // Service carries out what a person can do with an account.
 type Service struct {
-	store     Store
-	announcer Announcer
+	repository Repository
+	producer   Producer
 	// decoyHash is checked when no account has the email, so that the answer
 	// takes the same work and its timing gives nothing away.
 	decoyHash string
 }
 
-// NewService returns a Service that keeps accounts in store and reports new ones
-// to announcer.
-func NewService(store Store, announcer Announcer) *Service {
-	return &Service{store: store, announcer: announcer, decoyHash: hashPassword(rand.Text())}
+// NewService returns a Service that keeps accounts in repository and reports
+// new ones to producer.
+func NewService(repository Repository, producer Producer) *Service {
+	return &Service{repository: repository, producer: producer, decoyHash: hashPassword(rand.Text())}
 }
 
 // Register creates an account. It returns ErrInvalidEmail, ErrInvalidPassword or
@@ -44,10 +44,10 @@ func (s *Service) Register(ctx context.Context, given Credentials) (Account, err
 	// neither announced nor reported.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
-	if err := s.store.Create(ctx, created); err != nil {
+	if err := s.repository.Create(ctx, created); err != nil {
 		return Account{}, fmt.Errorf("create account: %w", err)
 	}
-	s.announcer.Registered(ctx, created)
+	s.producer.Registered(ctx, created)
 	return created, nil
 }
 
@@ -59,7 +59,7 @@ func (s *Service) Login(ctx context.Context, given Credentials) (Account, error)
 	if err != nil {
 		return Account{}, err
 	}
-	found, err := s.store.FindByEmail(ctx, credentials.Email)
+	found, err := s.repository.FindByEmail(ctx, credentials.Email)
 	unknown := errors.Is(err, ErrNotFound)
 	if err != nil && !unknown {
 		return Account{}, fmt.Errorf("find account: %w", err)
@@ -80,7 +80,7 @@ func (s *Service) Login(ctx context.Context, given Credentials) (Account, error)
 
 // Find returns the account with the id, or ErrNotFound.
 func (s *Service) Find(ctx context.Context, id uuid.UUID) (Account, error) {
-	found, err := s.store.FindByID(ctx, id)
+	found, err := s.repository.FindByID(ctx, id)
 	if err != nil {
 		return Account{}, fmt.Errorf("find account: %w", err)
 	}

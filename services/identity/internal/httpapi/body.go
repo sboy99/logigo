@@ -27,8 +27,7 @@ type credentialsBody struct {
 // readCredentials reads a body holding exactly one JSON object.
 func readCredentials(w http.ResponseWriter, r *http.Request) (account.Credentials, error) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return account.Credentials{}, errBodyTooLarge
 	}
 	if err != nil {
