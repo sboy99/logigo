@@ -15,17 +15,25 @@ import (
 	"github.com/sboy99/logigo/services/user/internal/profile"
 )
 
+// knownErrors are the profile errors a client is told about.
+var knownErrors = []httpserver.KnownError{
+	{Err: profile.ErrNotFound, Status: http.StatusNotFound},
+	{Err: profile.ErrAddressNotFound, Status: http.StatusNotFound},
+	{Err: profile.ErrAddressLimit, Status: http.StatusConflict},
+}
+
 // Handler answers User's requests.
 type Handler struct {
 	profiles        *profile.Service
 	verificationKey ed25519.PublicKey
-	logger          *slog.Logger
+	errors          *httpserver.ErrorWriter
 }
 
 // NewHandler returns a Handler for profiles that accepts the tokens
 // verificationKey verifies.
 func NewHandler(profiles *profile.Service, verificationKey ed25519.PublicKey, logger *slog.Logger) *Handler {
-	return &Handler{profiles: profiles, verificationKey: verificationKey, logger: logger}
+	return &Handler{profiles: profiles, verificationKey: verificationKey,
+		errors: httpserver.NewErrorWriter(logger, knownErrors...)}
 }
 
 // Routes adds User's routes to router. All of them need a token.
@@ -41,31 +49,14 @@ func (h *Handler) Routes(router chi.Router) {
 	})
 }
 
-// errorStatuses are the statuses of the errors a client is told about.
-var errorStatuses = []struct {
-	err    error
-	status int
-}{
-	{profile.ErrNotFound, http.StatusNotFound},
-	{profile.ErrAddressNotFound, http.StatusNotFound},
-	{profile.ErrAddressLimit, http.StatusConflict},
-}
-
-// refuse answers for a use case that failed. Anything but a refusal the
-// client is meant to see is unexpected, and logged under message.
+// refuse answers for a use case that failed.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, message string, err error) {
+	// Its text names a field, so it is not one of the fixed knownErrors.
 	if invalid, ok := errors.AsType[*profile.InvalidAddressError](err); ok {
 		httpserver.WriteError(w, http.StatusBadRequest, invalid.Error())
 		return
 	}
-	for _, known := range errorStatuses {
-		if errors.Is(err, known.err) {
-			// The known error's own text: what wraps it is not for the client.
-			httpserver.WriteError(w, known.status, known.err.Error())
-			return
-		}
-	}
-	h.fail(w, r, message, err)
+	h.errors.Refuse(w, r, message, err)
 }
 
 // caller returns the id of who is asking, for a handler that runs behind
@@ -73,13 +64,7 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, message string,
 func (h *Handler) caller(w http.ResponseWriter, r *http.Request, message string) (uuid.UUID, bool) {
 	id, ok := auth.UserID(r.Context())
 	if !ok {
-		h.fail(w, r, message, errors.New("no user id in the request context"))
+		h.errors.Fail(w, r, message, errors.New("no user id in the request context"))
 	}
 	return id, ok
-}
-
-// fail logs what went wrong and tells the client only that something did.
-func (h *Handler) fail(w http.ResponseWriter, r *http.Request, message string, err error) {
-	h.logger.ErrorContext(r.Context(), message, "error", err)
-	httpserver.WriteInternalError(w)
 }

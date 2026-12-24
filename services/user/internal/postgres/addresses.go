@@ -73,7 +73,7 @@ func (r *Repository) FindAddress(ctx context.Context, userID, addressID uuid.UUI
 
 // UpdateAddress replaces the fields of the user's address that has its id.
 func (r *Repository) UpdateAddress(ctx context.Context, userID uuid.UUID, address profile.Address) error {
-	updated, err := r.queries.UpdateAddress(ctx, sqlcgen.UpdateAddressParams{
+	return addressChanged(r.queries.UpdateAddress(ctx, sqlcgen.UpdateAddressParams{
 		ID:          address.ID,
 		UserID:      userID,
 		Label:       address.Label,
@@ -82,23 +82,21 @@ func (r *Repository) UpdateAddress(ctx context.Context, userID uuid.UUID, addres
 		City:        address.City,
 		PostalCode:  address.PostalCode,
 		CountryCode: address.CountryCode,
-	})
-	if err != nil {
-		return err
-	}
-	if updated == 0 {
-		return profile.ErrAddressNotFound
-	}
-	return nil
+	}))
 }
 
 // DeleteAddress removes the user's address with the id.
 func (r *Repository) DeleteAddress(ctx context.Context, userID, addressID uuid.UUID) error {
-	deleted, err := r.queries.DeleteAddress(ctx, sqlcgen.DeleteAddressParams{ID: addressID, UserID: userID})
+	return addressChanged(r.queries.DeleteAddress(ctx, sqlcgen.DeleteAddressParams{ID: addressID, UserID: userID}))
+}
+
+// addressChanged takes the result of a statement that changes one of a user's
+// addresses. Changing no row means they have no such address.
+func addressChanged(rows int64, err error) error {
 	if err != nil {
 		return err
 	}
-	if deleted == 0 {
+	if rows == 0 {
 		return profile.ErrAddressNotFound
 	}
 	return nil
