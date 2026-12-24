@@ -72,15 +72,21 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// noteMigrations is what a service embeds. The sleep keeps the first run inside
-// its migration while the others start.
-var noteMigrations = fstest.MapFS{
-	"migrations/00001_create_notes.sql": {Data: []byte(`-- +goose Up
+// createNotes is what a service embeds, and addNote is the same service one
+// release later. The sleep keeps one copy inside the new migration while the
+// other looks for work.
+var (
+	createNotes = fstest.MapFS{
+		"migrations/00001_create_notes.sql": {Data: []byte("-- +goose Up\nCREATE TABLE notes (text text NOT NULL);\n")},
+	}
+	addNote = fstest.MapFS{
+		"migrations/00001_create_notes.sql": createNotes["migrations/00001_create_notes.sql"],
+		"migrations/00002_add_note.sql": {Data: []byte(`-- +goose Up
 SELECT pg_sleep(0.2);
-CREATE TABLE notes (text text NOT NULL);
 INSERT INTO notes VALUES ('first');
 `)},
-}
+	}
+)
 
 func countNotes(t *testing.T, db *pgxpool.Pool) int {
 	t.Helper()
@@ -94,14 +100,20 @@ func countNotes(t *testing.T, db *pgxpool.Pool) int {
 
 func TestUpAppliesEachMigrationOnceWhenCopiesStartTogether(t *testing.T) {
 	db := newDatabase(t)
-	const copies = 4
+	// A new database would hide a missing lock: goose makes a copy that loses
+	// the race to create its version table wait while the winner migrates.
+	if err := migrate.Up(t.Context(), db, createNotes, discard); err != nil {
+		t.Fatalf("first Up returned %v, want nil", err)
+	}
+	// Each copy that has to wait adds goose's five seconds between tries.
+	const copies = 2
 
 	start := make(chan struct{})
 	results := make(chan error, copies)
 	for range copies {
 		go func() {
 			<-start
-			results <- migrate.Up(t.Context(), db, noteMigrations, discard)
+			results <- migrate.Up(t.Context(), db, addNote, discard)
 		}()
 	}
 	close(start)
