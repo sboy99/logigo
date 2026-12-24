@@ -1,7 +1,8 @@
 name: logigo
 
 services:
-  postgres:
+  logigo-postgres:
+    container_name: logigo-postgres
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-logigo}
@@ -9,7 +10,7 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - logigo-postgres-data:/var/lib/postgresql/data
     healthcheck:
       # -h forces TCP: the temporary server that runs during first-time setup
       # listens only on the socket, so it is not reported as ready.
@@ -19,4 +20,5 @@ services:
       retries: 15
 
 volumes:
-  postgres-data:
+  logigo-postgres-data:
+    name: logigo-postgres-data
