@@ -43,7 +43,10 @@ func readAddress(w http.ResponseWriter, r *http.Request) (profile.AddressFields,
 	var body addressFieldsBody
 	err := httpserver.ReadJSON(w, r, maxAddressBodyBytes, &body)
 	if wrong, ok := errors.AsType[*httpserver.FieldTypeError](err); ok {
-		return profile.AddressFields{}, &profile.InvalidAddressError{Field: wrong.Field, Problem: "must be a string"}
+		return profile.AddressFields{}, &profile.InvalidAddressError{
+			Field:   wrong.Field,
+			Problem: "must be a string",
+		}
 	}
 	if errors.Is(err, httpserver.ErrMalformedBody) {
 		return profile.AddressFields{}, errNotAddress
