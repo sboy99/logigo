@@ -2,8 +2,6 @@
 package config
 
 import (
-	"crypto/ed25519"
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net"
@@ -20,29 +18,22 @@ const (
 
 	shutdownTimeoutVar = "SHUTDOWN_TIMEOUT"
 
-	// IdentityDatabaseURLVar holds a secret, so it has no default.
-	IdentityDatabaseURLVar = "IDENTITY_DATABASE_URL"
-	// identitySigningKeyVar holds a secret too.
-	identitySigningKeyVar = "IDENTITY_SIGNING_KEY"
-
 	defaultListenAddr      = ":8080"
 	defaultLogLevel        = slog.LevelInfo
 	defaultShutdownTimeout = 10 * time.Second
 )
 
-// Config holds the settings read once at startup.
+// Config holds the settings every program reads once at startup. A program reads
+// its services' settings itself, with Require.
 type Config struct {
 	ListenAddr      string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
-
-	IdentityDatabaseURL string
-	IdentitySigningKey  ed25519.PrivateKey
 }
 
-// Load reads the settings, using a default for each optional variable that is
-// not set. A required variable that is missing, and any variable set to an
-// invalid value, including an empty one, is an error naming it.
+// Load reads the settings, using a default for each variable that is not set. A
+// variable set to an invalid value, including an empty one, is an error naming
+// it.
 func Load() (Config, error) {
 	listenAddr, err := load(listenAddrVar, defaultListenAddr, parseListenAddr)
 	if err != nil {
@@ -56,45 +47,27 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	identityDatabaseURL, err := require(IdentityDatabaseURLVar)
-	if err != nil {
-		return Config{}, err
-	}
-	identitySigningKey, err := requireSigningKey(identitySigningKeyVar)
-	if err != nil {
-		return Config{}, err
-	}
 	return Config{
 		ListenAddr:      listenAddr,
 		LogLevel:        logLevel,
 		ShutdownTimeout: shutdownTimeout,
-
-		IdentityDatabaseURL: identityDatabaseURL,
-		IdentitySigningKey:  identitySigningKey,
 	}, nil
 }
 
-// require returns the variable called name, which must be set and not empty.
-func require(name string) (string, error) {
-	value := os.Getenv(name)
-	if value == "" {
-		return "", fmt.Errorf("%s is required, see .env.example", name)
+// Require parses the variable called name, which has no default: not being set,
+// or being empty, is an error naming it. So is a value parse refuses. The error
+// quotes parse's, so parse must not quote a secret.
+func Require[T any](name string, parse func(string) (T, error)) (T, error) {
+	var zero T
+	text := os.Getenv(name)
+	if text == "" {
+		return zero, fmt.Errorf("%s is required, see .env.example", name)
+	}
+	value, err := parse(text)
+	if err != nil {
+		return zero, fmt.Errorf("invalid %s: %w", name, err)
 	}
 	return value, nil
-}
-
-// requireSigningKey returns the Ed25519 key made from the base64 seed in the
-// required variable called name. Its errors never quote the value.
-func requireSigningKey(name string) (ed25519.PrivateKey, error) {
-	text, err := require(name)
-	if err != nil {
-		return nil, err
-	}
-	seed, err := base64.StdEncoding.DecodeString(text)
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("invalid %s: not %d bytes in base64, see .env.example", name, ed25519.SeedSize)
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 // load parses the variable called name, or returns fallback if it is not set.

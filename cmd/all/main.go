@@ -15,7 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/sboy99/logigo/platform/config"
 	"github.com/sboy99/logigo/platform/httpserver"
 	"github.com/sboy99/logigo/platform/logging"
 	"github.com/sboy99/logigo/platform/messaging"
@@ -32,7 +31,7 @@ const (
 )
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := loadSettings()
 	if err != nil {
 		// The configured level is unknown here, so report at the default one.
 		logging.New(os.Stdout, serviceName, slog.LevelInfo).Error("startup failed", "error", err)
@@ -46,7 +45,7 @@ func main() {
 	}
 }
 
-func run(cfg config.Config, logger *slog.Logger) error {
+func run(cfg settings, logger *slog.Logger) error {
 	// net/http reports handler panics and accept errors through the standard
 	// log package, so send that through the same JSON handler.
 	log.SetFlags(0)
@@ -58,9 +57,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	// server is reachable is missed.
 	ctx := cancelOnSignal(logger, cfg.ShutdownTimeout)
 
-	identityDB, err := pgxpool.New(ctx, cfg.IdentityDatabaseURL)
+	identityDB, err := pgxpool.New(ctx, cfg.identityDatabaseURL)
 	if err != nil {
-		return fmt.Errorf("invalid %s: %w", config.IdentityDatabaseURLVar, err)
+		return fmt.Errorf("invalid %s: %w", identityDatabaseURLVar, err)
 	}
 	defer identityDB.Close()
 
@@ -86,7 +85,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 }
 
 // addIdentity starts the Identity service and adds its routes to router.
-func addIdentity(ctx context.Context, router chi.Router, cfg config.Config,
+func addIdentity(ctx context.Context, router chi.Router, cfg settings,
 	db *pgxpool.Pool, publisher messaging.Publisher) error {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
@@ -95,7 +94,7 @@ func addIdentity(ctx context.Context, router chi.Router, cfg config.Config,
 		DB:         db,
 		Publisher:  publisher,
 		Logger:     logging.New(os.Stdout, identityName, cfg.LogLevel),
-		SigningKey: cfg.IdentitySigningKey,
+		SigningKey: cfg.identitySigningKey,
 	})
 	if err != nil {
 		return err
