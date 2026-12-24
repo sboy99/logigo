@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/sboy99/logigo/platform/config"
 	"github.com/sboy99/logigo/platform/httpserver"
@@ -39,13 +42,37 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	logger.Info("starting")
 
+	// Watch for signals before listening, so that none arriving once the
+	// server is reachable is missed.
+	ctx := cancelOnSignal(logger, cfg.ShutdownTimeout)
+
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	logger.Info("listening", "address", listener.Addr().String())
 
-	// Nothing cancels this context and there is nothing to drain yet, so the
-	// program runs until it is killed.
-	return httpserver.Run(context.Background(), listener, httpserver.NewRouter(), 0)
+	if err := httpserver.Run(ctx, listener, httpserver.NewRouter(), cfg.ShutdownTimeout); err != nil {
+		return err
+	}
+	logger.Info("shutdown complete")
+	return nil
+}
+
+// cancelOnSignal returns a context that is cancelled by the first SIGINT or
+// SIGTERM. Default signal handling is restored at that point, so a second signal
+// kills the program.
+func cancelOnSignal(logger *slog.Logger, shutdownTimeout time.Duration) context.Context {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		received := <-signals
+		signal.Stop(signals)
+		logger.Info("shutdown started",
+			"signal", received.String(), "timeout", shutdownTimeout.String())
+		cancel()
+	}()
+	return ctx
 }
