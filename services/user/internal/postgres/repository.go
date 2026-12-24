@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sboy99/logigo/services/user/internal/postgres/sqlcgen"
 	"github.com/sboy99/logigo/services/user/internal/profile"
@@ -14,14 +15,15 @@ import (
 
 // Repository implements profile.Repository.
 type Repository struct {
+	db      *pgxpool.Pool
 	queries *sqlcgen.Queries
 }
 
 var _ profile.Repository = (*Repository)(nil)
 
 // NewRepository returns a Repository that queries db.
-func NewRepository(db sqlcgen.DBTX) *Repository {
-	return &Repository{queries: sqlcgen.New(db)}
+func NewRepository(db *pgxpool.Pool) *Repository {
+	return &Repository{db: db, queries: sqlcgen.New(db)}
 }
 
 // Create saves a profile, unless the user has one.
