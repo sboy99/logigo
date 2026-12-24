@@ -9,10 +9,13 @@ import (
 	"time"
 )
 
+// WriteTimeout bounds how long a request has to be answered, during shutdown
+// too.
+const WriteTimeout = 30 * time.Second
+
 const (
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 15 * time.Second
-	writeTimeout      = 30 * time.Second
 	idleTimeout       = 60 * time.Second
 )
 
@@ -22,14 +25,14 @@ const (
 // Cancelling ctx starts a graceful shutdown: new connections are refused and
 // Run returns nil once the open requests have finished. Requests still open
 // after shutdownTimeout have their connections closed and Run returns an error.
-// The write timeout still applies to each request, so a shutdownTimeout longer
-// than it does not give a response any more time.
+// WriteTimeout still applies to each request, so a shutdownTimeout longer than
+// it gives a response no more time; config.Load rejects such a value.
 func Run(ctx context.Context, listener net.Listener, handler http.Handler, shutdownTimeout time.Duration) error {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
-		WriteTimeout:      writeTimeout,
+		WriteTimeout:      WriteTimeout,
 		IdleTimeout:       idleTimeout,
 	}
 

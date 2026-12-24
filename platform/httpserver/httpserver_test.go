@@ -207,15 +207,12 @@ func TestUnknownPathIsNotFound(t *testing.T) {
 }
 
 func TestRunReturnsErrorWhenServingFails(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	listener := listen(t)
 	if err := listener.Close(); err != nil {
 		t.Fatalf("close listener: %v", err)
 	}
 
-	err = httpserver.Run(t.Context(), listener, httpserver.NewRouter(), testShutdownTimeout)
+	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(), testShutdownTimeout)
 
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("Run returned %v, want net.ErrClosed", err)

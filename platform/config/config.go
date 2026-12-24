@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/sboy99/logigo/platform/httpserver"
 )
 
 const (
@@ -32,17 +34,17 @@ type Config struct {
 // A variable that is set to an invalid value, including an empty one, is an
 // error naming it.
 func Load() (Config, error) {
-	listenAddr, err := loadListenAddr()
+	listenAddr, err := load(listenAddrVar, defaultListenAddr, parseListenAddr)
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid %s: %w", listenAddrVar, err)
+		return Config{}, err
 	}
-	logLevel, err := loadLogLevel()
+	logLevel, err := load(logLevelVar, defaultLogLevel, parseLogLevel)
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid %s: %w", logLevelVar, err)
+		return Config{}, err
 	}
-	shutdownTimeout, err := loadShutdownTimeout()
+	shutdownTimeout, err := load(shutdownTimeoutVar, defaultShutdownTimeout, parseShutdownTimeout)
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid %s: %w", shutdownTimeoutVar, err)
+		return Config{}, err
 	}
 	return Config{
 		ListenAddr:      listenAddr,
@@ -51,11 +53,21 @@ func Load() (Config, error) {
 	}, nil
 }
 
-func loadListenAddr() (string, error) {
-	addr, ok := os.LookupEnv(listenAddrVar)
+// load parses the variable called name, or returns fallback if it is not set.
+func load[T any](name string, fallback T, parse func(string) (T, error)) (T, error) {
+	text, ok := os.LookupEnv(name)
 	if !ok {
-		return defaultListenAddr, nil
+		return fallback, nil
 	}
+	value, err := parse(text)
+	if err != nil {
+		var zero T
+		return zero, fmt.Errorf("invalid %s: %w", name, err)
+	}
+	return value, nil
+}
+
+func parseListenAddr(addr string) (string, error) {
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "", err
@@ -66,11 +78,7 @@ func loadListenAddr() (string, error) {
 	return addr, nil
 }
 
-func loadLogLevel() (slog.Level, error) {
-	text, ok := os.LookupEnv(logLevelVar)
-	if !ok {
-		return defaultLogLevel, nil
-	}
+func parseLogLevel(text string) (slog.Level, error) {
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(text)); err != nil {
 		return 0, err
@@ -78,17 +86,16 @@ func loadLogLevel() (slog.Level, error) {
 	return level, nil
 }
 
-func loadShutdownTimeout() (time.Duration, error) {
-	text, ok := os.LookupEnv(shutdownTimeoutVar)
-	if !ok {
-		return defaultShutdownTimeout, nil
-	}
+func parseShutdownTimeout(text string) (time.Duration, error) {
 	timeout, err := time.ParseDuration(text)
 	if err != nil {
 		return 0, err
 	}
 	if timeout <= 0 {
 		return 0, fmt.Errorf("%q is not a positive duration", text)
+	}
+	if timeout > httpserver.WriteTimeout {
+		return 0, fmt.Errorf("%q is longer than the server's write timeout of %s", text, httpserver.WriteTimeout)
 	}
 	return timeout, nil
 }
