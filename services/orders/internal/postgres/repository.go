@@ -8,10 +8,17 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sboy99/logigo/services/orders/internal/order"
 	"github.com/sboy99/logigo/services/orders/internal/postgres/sqlcgen"
+)
+
+const (
+	uniqueViolation = "23505"
+	// keyConstraint is the name the migrations give the unique idempotency key.
+	keyConstraint = "orders_customer_id_idempotency_key_key"
 )
 
 // Repository implements order.Repository.
@@ -45,7 +52,13 @@ func (r *Repository) Create(ctx context.Context, created order.Order) (order.Ord
 		DropoffCountryCode: created.Dropoff.CountryCode,
 		Amount:             created.Amount,
 		Currency:           created.Currency,
+		IdempotencyKey:     created.IdempotencyKey,
+		PickupAddressID:    created.PickupAddressID,
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == keyConstraint {
+		return order.Order{}, order.ErrKeyTaken
+	}
 	if err != nil {
 		return order.Order{}, err
 	}
@@ -55,7 +68,17 @@ func (r *Repository) Create(ctx context.Context, created order.Order) (order.Ord
 
 // Find returns the customer's order with the id.
 func (r *Repository) Find(ctx context.Context, customerID, orderID uuid.UUID) (order.Order, error) {
-	row, err := r.queries.FindOrder(ctx, sqlcgen.FindOrderParams{ID: orderID, CustomerID: customerID})
+	return found(r.queries.FindOrder(ctx, sqlcgen.FindOrderParams{ID: orderID, CustomerID: customerID}))
+}
+
+// FindByKey returns the order the customer booked with the key.
+func (r *Repository) FindByKey(ctx context.Context, customerID uuid.UUID, key string) (order.Order, error) {
+	return found(r.queries.FindOrderByKey(ctx,
+		sqlcgen.FindOrderByKeyParams{CustomerID: customerID, IdempotencyKey: key}))
+}
+
+// found turns the outcome of a query for one order into the Repository's terms.
+func found(row sqlcgen.Order, err error) (order.Order, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order.Order{}, order.ErrNotFound
 	}
@@ -136,8 +159,10 @@ func toOrder(row sqlcgen.Order) order.Order {
 			PostalCode:  row.DropoffPostalCode,
 			CountryCode: row.DropoffCountryCode,
 		},
-		Amount:    row.Amount,
-		Currency:  row.Currency,
-		CreatedAt: row.CreatedAt,
+		Amount:          row.Amount,
+		Currency:        row.Currency,
+		CreatedAt:       row.CreatedAt,
+		IdempotencyKey:  row.IdempotencyKey,
+		PickupAddressID: row.PickupAddressID,
 	}
 }

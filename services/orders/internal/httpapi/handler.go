@@ -19,6 +19,7 @@ import (
 var knownErrors = []httpserver.KnownError{
 	{Err: order.ErrNotFound, Status: http.StatusNotFound},
 	{Err: order.ErrAddressNotFound, Status: http.StatusNotFound},
+	{Err: order.ErrKeyReused, Status: http.StatusUnprocessableEntity},
 }
 
 // Handler answers Orders' requests.
