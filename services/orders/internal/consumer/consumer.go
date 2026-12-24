@@ -27,6 +27,9 @@ var incoming = []struct {
 }{
 	{events.PaymentSucceededTopic, events.PaymentSucceededVersion, order.EventPaymentSucceeded},
 	{events.PaymentFailedTopic, events.PaymentFailedVersion, order.EventPaymentFailed},
+	{events.ShipmentAssignedTopic, events.ShipmentAssignedVersion, order.EventShipmentAssigned},
+	{events.ShipmentDeliveredTopic, events.ShipmentDeliveredVersion, order.EventShipmentDelivered},
+	{events.ShipmentFailedTopic, events.ShipmentFailedVersion, order.EventShipmentFailed},
 }
 
 // Subscribe has orders move on for every event Orders reacts to.

@@ -87,6 +87,23 @@ func TestARepeatedBookingAnswersTheFirstOrder(t *testing.T) {
 	}
 }
 
+func TestARepeatAnswersTheOrderAsItIsNow(t *testing.T) {
+	s := newService(t)
+	ada := uuid.NewV7()
+	saved := s.addresses.save(ada, home)
+	first := readOrder(t, s.bookWithKey(t, ada, "tap", booking(saved, dropoff)), http.StatusCreated)
+	s.succeed(t, paymentSucceeded(first.ID))
+	s.close(t)
+
+	got := s.bookWithKey(t, ada, "tap", booking(saved, dropoff))
+
+	want := first
+	want.Status = "paid"
+	if again := readOrder(t, got, http.StatusOK); again != want {
+		t.Errorf("repeat = %+v, want %+v", again, want)
+	}
+}
+
 // A request is the same when it books the same delivery, however it is written.
 func TestARepeatMayBeWrittenDifferently(t *testing.T) {
 	s := newService(t)
