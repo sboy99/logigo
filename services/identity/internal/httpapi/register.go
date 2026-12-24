@@ -64,5 +64,5 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 // fail logs what went wrong and tells the client only that something did.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, message string, err error) {
 	h.logger.ErrorContext(r.Context(), message, "error", err)
-	httpserver.WriteError(w, http.StatusInternalServerError, "something went wrong")
+	httpserver.WriteInternalError(w)
 }

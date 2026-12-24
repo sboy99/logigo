@@ -3,15 +3,17 @@ package httpserver
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 )
 
-// NewRouter returns a router with GET /healthz registered. Callers add their
-// own routes and middleware groups to it.
-func NewRouter() *chi.Mux {
+// NewRouter returns a router with GET /healthz registered, which reports handler
+// panics to logger. Callers add their own routes and middleware groups to it.
+func NewRouter(logger *slog.Logger) *chi.Mux {
 	router := chi.NewRouter()
+	router.Use(recoverPanics(logger))
 	router.Get("/healthz", healthz)
 	router.NotFound(notFound)
 	router.MethodNotAllowed(methodNotAllowed(router))

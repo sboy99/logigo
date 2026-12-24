@@ -132,7 +132,7 @@ func serve(t *testing.T, db *pgxpool.Pool) service {
 		t.Fatalf("new identity: %v", err)
 	}
 
-	router := httpserver.NewRouter()
+	router := httpserver.NewRouter(logger)
 	app.Routes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
