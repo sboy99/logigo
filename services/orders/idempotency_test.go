@@ -2,6 +2,7 @@ package orders_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -216,4 +217,55 @@ func TestTheSameBookingSentTwiceAtOnceMakesOneOrder(t *testing.T) {
 	if published := s.created(t); len(published) != 1 {
 		t.Errorf("published = %+v, want one order.created", published)
 	}
+}
+
+// Request B finds no order under the key, then request A books one before B's
+// lookup answers, and the answer is a failure.
+func TestARepeatThatFailsAfterTheFirstWasSavedAnswersThatOrder(t *testing.T) {
+	for name, failure := range map[string]error{
+		"the address was deleted": orders.ErrAddressNotFound,
+		"the lookup failed":       errors.New("user is unreachable"),
+		"the lookup timed out":    context.DeadlineExceeded,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, first, second := overtaken(t, failure, dropoff)
+
+			again := readOrder(t, second, http.StatusOK)
+
+			if again != readOrder(t, first, http.StatusCreated) {
+				t.Errorf("repeat = %s, want the order in %s", second.body, first.body)
+			}
+			if published := s.created(t); len(published) != 1 {
+				t.Errorf("published = %+v, want one order.created", published)
+			}
+		})
+	}
+}
+
+func TestADifferentBookingThatFailsAfterTheKeyWasTakenIsRefused(t *testing.T) {
+	other := strings.Replace(dropoff, "5 Camac", "6 Camac", 1)
+	_, _, second := overtaken(t, orders.ErrAddressNotFound, other)
+
+	wantRefusal(t, second, http.StatusUnprocessableEntity,
+		"Idempotency-Key was already used for a different booking")
+}
+
+// overtaken books twice under one key, with drop-offs dropoff and then
+// secondDropoff. The second booking is sent first: its lookup lets the other
+// finish and then fails with failure.
+func overtaken(t *testing.T, failure error, secondDropoff string) (
+	s service, first, second response) {
+	t.Helper()
+
+	customerID, addressID := uuid.NewV7(), uuid.NewV7()
+	var asked atomic.Int32
+	s = serve(t, lookupFunc(func(context.Context, uuid.UUID, uuid.UUID) (orders.Address, error) {
+		if asked.Add(1) > 1 {
+			return home, nil
+		}
+		first = s.bookWithKey(t, customerID, "tap", booking(addressID, dropoff))
+		return orders.Address{}, failure
+	}))
+	second = s.bookWithKey(t, customerID, "tap", booking(addressID, secondDropoff))
+	return s, first, second
 }
