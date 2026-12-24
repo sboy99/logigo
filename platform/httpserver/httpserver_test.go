@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -15,6 +18,8 @@ import (
 )
 
 const testShutdownTimeout = time.Second
+
+var discard = slog.New(slog.DiscardHandler)
 
 // startServer runs handler on an ephemeral local port and returns its base URL.
 // The server is stopped, and its result checked, when the test ends.
@@ -94,7 +99,7 @@ func startSlowRequest(t *testing.T, timeout time.Duration) slowServer {
 	entered := make(chan struct{})
 	released := make(chan struct{})
 	release := sync.OnceFunc(func() { close(released) })
-	router := httpserver.NewRouter()
+	router := httpserver.NewRouter(discard)
 	router.Get("/slow", func(w http.ResponseWriter, _ *http.Request) {
 		close(entered)
 		<-released
@@ -160,7 +165,7 @@ func send(t *testing.T, method, url string) (*http.Response, string) {
 }
 
 func TestHealthzAnswersOK(t *testing.T) {
-	base := startServer(t, httpserver.NewRouter())
+	base := startServer(t, httpserver.NewRouter(discard))
 
 	res, body := send(t, http.MethodGet, base+"/healthz")
 
@@ -176,7 +181,7 @@ func TestHealthzAnswersOK(t *testing.T) {
 }
 
 func TestHealthzRejectsOtherMethods(t *testing.T) {
-	base := startServer(t, httpserver.NewRouter())
+	base := startServer(t, httpserver.NewRouter(discard))
 
 	methods := []string{
 		http.MethodHead,
@@ -197,7 +202,7 @@ func TestHealthzRejectsOtherMethods(t *testing.T) {
 }
 
 func TestUnknownPathIsNotFound(t *testing.T) {
-	base := startServer(t, httpserver.NewRouter())
+	base := startServer(t, httpserver.NewRouter(discard))
 
 	res, _ := send(t, http.MethodGet, base+"/nope")
 
@@ -212,7 +217,7 @@ func TestRunReturnsErrorWhenServingFails(t *testing.T) {
 		t.Fatalf("close listener: %v", err)
 	}
 
-	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(), testShutdownTimeout)
+	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(discard), testShutdownTimeout)
 
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("Run returned %v, want net.ErrClosed", err)
@@ -261,5 +266,118 @@ func TestShutdownTimeoutClosesConnectionAndReturnsError(t *testing.T) {
 	// The handler is still held, so only a closed connection can end this.
 	if got := <-server.reply; got.err == nil {
 		t.Errorf("reply = %+v, want a closed connection", got)
+	}
+}
+
+func TestUnknownPathsAndWrongMethodsAnswerInTheEnvelope(t *testing.T) {
+	base := startServer(t, httpserver.NewRouter(discard))
+
+	tests := []struct {
+		method, path, allow, want string
+		status                    int
+	}{
+		{http.MethodGet, "/nope", "", `{"success":false,"data":null,"error":"not found"}`, http.StatusNotFound},
+		{http.MethodPost, "/healthz", "GET", `{"success":false,"data":null,"error":"method not allowed"}`,
+			http.StatusMethodNotAllowed},
+	}
+	for _, test := range tests {
+		res, body := send(t, test.method, base+test.path)
+
+		if res.StatusCode != test.status || body != test.want+"\n" {
+			t.Errorf("%s %s = %d %q, want %d %s", test.method, test.path, res.StatusCode, body, test.status, test.want)
+		}
+		if got := res.Header.Get("Allow"); got != test.allow {
+			t.Errorf("%s %s: Allow = %q, want %q", test.method, test.path, got, test.allow)
+		}
+	}
+}
+
+func TestAPanickingHandlerAnswersAGenericErrorAndIsLogged(t *testing.T) {
+	var logs strings.Builder
+	router := httpserver.NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)))
+	router.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("secret detail") })
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	res, body := send(t, http.MethodGet, server.URL+"/panic")
+	server.Close() // the handler has finished writing its log
+
+	want := `{"success":false,"data":null,"error":"something went wrong"}` + "\n"
+	if res.StatusCode != http.StatusInternalServerError || body != want {
+		t.Errorf("response = %d %q, want 500 %q", res.StatusCode, body, want)
+	}
+	for _, detail := range []string{"secret detail", `"method":"GET"`, `"path":"/panic"`, "httpserver_test.go"} {
+		if !strings.Contains(logs.String(), detail) {
+			t.Errorf("log = %s, want %s", logs.String(), detail)
+		}
+	}
+}
+
+func TestAPanicAfterTheAnswerStartedCutsTheConnection(t *testing.T) {
+	router := httpserver.NewRouter(discard)
+	router.Get("/panic", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "partial")
+		panic("too late to answer")
+	})
+	base := startServer(t, router)
+
+	if got := get(base + "/panic"); got.err == nil {
+		t.Errorf("reply = %+v, want a broken connection", got)
+	}
+}
+
+func TestTheRequestAndLaterDrainsShareOneShutdownTimeout(t *testing.T) {
+	const timeout, held = time.Second, 200 * time.Millisecond
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	router := httpserver.NewRouter(discard)
+	router.Get("/slow", func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release
+	})
+	listener := watch(listen(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var started time.Time
+	var left time.Duration
+	drain := func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		left = deadline.Sub(started)
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- httpserver.Run(ctx, listener, router, timeout, drain) }()
+	replies := make(chan reply, 1)
+	go func() { replies <- get("http://" + listener.Addr().String() + "/slow") }()
+	<-entered
+
+	started = time.Now()
+	cancel()
+	<-listener.closed
+	time.Sleep(held) // the request's share of the budget
+	close(release)
+
+	if err := <-result; err != nil {
+		t.Fatalf("Run returned %v, want nil", err)
+	}
+	// A budget of its own would end timeout after the requests did.
+	if left <= 0 || left >= timeout+held/2 {
+		t.Errorf("the drain's deadline is %v after shutdown began, want %v", left, timeout)
+	}
+	<-replies
+}
+
+func TestRunDrainsAndReportsTheFailureWhenServingFails(t *testing.T) {
+	listener := listen(t)
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	failed := errors.New("drain failed")
+
+	err := httpserver.Run(t.Context(), listener, httpserver.NewRouter(discard), testShutdownTimeout,
+		func(context.Context) error { return failed })
+
+	if !errors.Is(err, net.ErrClosed) || !errors.Is(err, failed) {
+		t.Errorf("Run returned %v, want both failures", err)
 	}
 }

@@ -1,0 +1,18 @@
+# Generate with: sqlc generate
+version: "2"
+sql:
+  - name: identity
+    engine: postgresql
+    schema: services/identity/migrations
+    queries: services/identity/internal/postgres/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: services/identity/internal/postgres/sqlcgen
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        overrides:
+          - db_type: uuid
+            go_type:
+              import: uuid
+              type: UUID

@@ -12,15 +12,26 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sboy99/logigo/platform/config"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/sboy99/logigo/platform/httpserver"
 	"github.com/sboy99/logigo/platform/logging"
+	"github.com/sboy99/logigo/platform/messaging"
+	"github.com/sboy99/logigo/platform/messaging/membus"
+	"github.com/sboy99/logigo/services/identity"
 )
 
-const serviceName = "all"
+const (
+	serviceName  = "all"
+	identityName = "identity"
+
+	// startupTimeout bounds reaching the databases and migrating them.
+	startupTimeout = 30 * time.Second
+)
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := loadSettings()
 	if err != nil {
 		// The configured level is unknown here, so report at the default one.
 		logging.New(os.Stdout, serviceName, slog.LevelInfo).Error("startup failed", "error", err)
@@ -34,7 +45,7 @@ func main() {
 	}
 }
 
-func run(cfg config.Config, logger *slog.Logger) error {
+func run(cfg settings, logger *slog.Logger) error {
 	// net/http reports handler panics and accept errors through the standard
 	// log package, so send that through the same JSON handler.
 	log.SetFlags(0)
@@ -46,16 +57,49 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	// server is reachable is missed.
 	ctx := cancelOnSignal(logger, cfg.ShutdownTimeout)
 
+	identityDB, err := pgxpool.New(ctx, cfg.identityDatabaseURL)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", identityDatabaseURLVar, err)
+	}
+	defer identityDB.Close()
+
+	bus := membus.New(logger)
+	router := httpserver.NewRouter(logger)
+	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
+		return fmt.Errorf("start %s: %w", identityName, err)
+	}
+
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	logger.Info("listening", "address", listener.Addr().String())
 
-	if err := httpserver.Run(ctx, listener, httpserver.NewRouter(), cfg.ShutdownTimeout); err != nil {
+	// The bus drains once the server has stopped, so no request can add to what
+	// is pending, and within the same timeout.
+	if err := httpserver.Run(ctx, listener, router, cfg.ShutdownTimeout, bus.Close); err != nil {
 		return err
 	}
 	logger.Info("shutdown complete")
+	return nil
+}
+
+// addIdentity starts the Identity service and adds its routes to router.
+func addIdentity(ctx context.Context, router chi.Router, cfg settings,
+	db *pgxpool.Pool, publisher messaging.Publisher) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+
+	app, err := identity.New(ctx, identity.Deps{
+		DB:         db,
+		Publisher:  publisher,
+		Logger:     logging.New(os.Stdout, identityName, cfg.LogLevel),
+		SigningKey: cfg.identitySigningKey,
+	})
+	if err != nil {
+		return err
+	}
+	app.Routes(router)
 	return nil
 }
 

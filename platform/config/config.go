@@ -23,16 +23,17 @@ const (
 	defaultShutdownTimeout = 10 * time.Second
 )
 
-// Config holds the settings read once at startup.
+// Config holds the settings every program reads once at startup. A program reads
+// its services' settings itself, with Require.
 type Config struct {
 	ListenAddr      string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 }
 
-// Load reads the settings, using a default for each variable that is not set.
-// A variable that is set to an invalid value, including an empty one, is an
-// error naming it.
+// Load reads the settings, using a default for each variable that is not set. A
+// variable set to an invalid value, including an empty one, is an error naming
+// it.
 func Load() (Config, error) {
 	listenAddr, err := load(listenAddrVar, defaultListenAddr, parseListenAddr)
 	if err != nil {
@@ -51,6 +52,22 @@ func Load() (Config, error) {
 		LogLevel:        logLevel,
 		ShutdownTimeout: shutdownTimeout,
 	}, nil
+}
+
+// Require parses the variable called name, which has no default: not being set,
+// or being empty, is an error naming it. So is a value parse refuses. The error
+// quotes parse's, so parse must not quote a secret.
+func Require[T any](name string, parse func(string) (T, error)) (T, error) {
+	var zero T
+	text := os.Getenv(name)
+	if text == "" {
+		return zero, fmt.Errorf("%s is required, see .env.example", name)
+	}
+	value, err := parse(text)
+	if err != nil {
+		return zero, fmt.Errorf("invalid %s: %w", name, err)
+	}
+	return value, nil
 }
 
 // load parses the variable called name, or returns fallback if it is not set.
