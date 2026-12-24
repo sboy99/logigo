@@ -17,6 +17,9 @@ const (
 	// userDatabaseURLVar holds a secret, as identityDatabaseURLVar does.
 	userDatabaseURLVar = "USER_DATABASE_URL"
 
+	// ordersDatabaseURLVar holds a secret too.
+	ordersDatabaseURLVar = "ORDERS_DATABASE_URL"
+
 	// duplicateEveryVar is how often the bus delivers an event twice.
 	duplicateEveryVar = "EVENT_DUPLICATE_EVERY"
 	// defaultDuplicateEvery is above 0 so that duplicates happen during normal
@@ -31,6 +34,7 @@ type settings struct {
 	identityDatabaseURL string
 	identitySigningKey  ed25519.PrivateKey
 	userDatabaseURL     string
+	ordersDatabaseURL   string
 	duplicateEvery      int
 }
 
@@ -53,6 +57,10 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
+	ordersURL, err := config.Require(ordersDatabaseURLVar, asText)
+	if err != nil {
+		return settings{}, err
+	}
 	duplicateEvery, err := config.Optional(duplicateEveryVar, defaultDuplicateEvery, parseDuplicateEvery)
 	if err != nil {
 		return settings{}, err
@@ -62,6 +70,7 @@ func loadSettings() (settings, error) {
 		identityDatabaseURL: identityURL,
 		identitySigningKey:  signingKey,
 		userDatabaseURL:     userURL,
+		ordersDatabaseURL:   ordersURL,
 		duplicateEvery:      duplicateEvery,
 	}, nil
 }

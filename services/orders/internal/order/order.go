@@ -1,0 +1,66 @@
+// Package order holds Orders' rules for delivery bookings. It imports no
+// infrastructure.
+package order
+
+import (
+	"context"
+	"errors"
+	"time"
+	"uuid"
+)
+
+// Status is how far a delivery has got.
+type Status string
+
+// StatusPending is a new order's status: it is not yet paid for.
+const StatusPending Status = "pending"
+
+// The fixed delivery fee, in the smallest unit of its currency.
+const (
+	deliveryFee         = 5000
+	deliveryFeeCurrency = "INR"
+)
+
+// Order is a booked delivery.
+type Order struct {
+	ID         uuid.UUID
+	CustomerID uuid.UUID
+	Status     Status
+	// Pickup and Dropoff are copies, so that a later change to a saved address
+	// leaves the order as it was booked.
+	Pickup  Address
+	Dropoff Address
+	// Amount is in the smallest unit of Currency.
+	Amount    int64
+	Currency  string
+	CreatedAt time.Time
+}
+
+// The ways a use case can be refused. Their text is shown to the person.
+var (
+	ErrNotFound        = errors.New("order not found")
+	ErrAddressNotFound = errors.New("pickup address not found")
+)
+
+// AddressLookup finds the addresses customers have saved.
+type AddressLookup interface {
+	// Address returns the user's saved address with the id, or
+	// ErrAddressNotFound, also when the id is another user's.
+	Address(ctx context.Context, userID, addressID uuid.UUID) (Address, error)
+}
+
+// Repository keeps orders.
+type Repository interface {
+	// Create saves a new order and returns it as saved.
+	Create(ctx context.Context, order Order) (Order, error)
+	// Find returns the customer's order with the id, or ErrNotFound, also when
+	// the id is another customer's.
+	Find(ctx context.Context, customerID, orderID uuid.UUID) (Order, error)
+}
+
+// Producer tells other services what happens to orders.
+type Producer interface {
+	// Created announces a saved order. It has nothing to report: the order
+	// stands whether or not anyone hears of it.
+	Created(ctx context.Context, order Order)
+}
