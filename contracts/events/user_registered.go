@@ -18,8 +18,8 @@ const (
 type UserRegistered struct {
 	Version int `json:"version"`
 	// EventID identifies this event, so that a reader can tell a duplicate.
-	EventID    uuid.UUID `json:"eventId"`
-	UserID     uuid.UUID `json:"userId"`
+	EventID    uuid.UUID `json:"event_id"`
+	UserID     uuid.UUID `json:"user_id"`
 	Email      string    `json:"email"`
-	OccurredAt time.Time `json:"occurredAt"`
+	OccurredAt time.Time `json:"occurred_at"`
 }

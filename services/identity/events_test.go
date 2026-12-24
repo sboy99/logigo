@@ -64,25 +64,25 @@ func TestRegisterPublishesUserRegistered(t *testing.T) {
 		t.Fatalf("payload %q: %v", payload, err)
 	}
 	if len(event) != 5 {
-		t.Errorf("event = %v, want only version, eventId, userId, email and occurredAt", event)
+		t.Errorf("event = %v, want only version, event_id, user_id, email and occurred_at", event)
 	}
 	if event["version"] != float64(1) {
 		t.Errorf("version = %v, want 1", event["version"])
 	}
-	if event["userId"] != created.ID {
-		t.Errorf("userId = %v, want %s", event["userId"], created.ID)
+	if event["user_id"] != created.ID {
+		t.Errorf("user_id = %v, want %s", event["user_id"], created.ID)
 	}
 	if event["email"] != "ada@example.com" {
 		t.Errorf("email = %v, want ada@example.com", event["email"])
 	}
-	eventID, _ := event["eventId"].(string)
+	eventID, _ := event["event_id"].(string)
 	if _, err := uuid.Parse(eventID); err != nil || eventID == created.ID {
-		t.Errorf("eventId = %q, want its own UUID", eventID)
+		t.Errorf("event_id = %q, want its own UUID", eventID)
 	}
-	occurredAt, _ := event["occurredAt"].(string)
+	occurredAt, _ := event["occurred_at"].(string)
 	at, err := time.Parse(time.RFC3339Nano, occurredAt)
 	if err != nil || at.Before(before) || at.After(time.Now()) {
-		t.Errorf("occurredAt = %q, want the time of registration", occurredAt)
+		t.Errorf("occurred_at = %q, want the time of registration", occurredAt)
 	}
 }
 
