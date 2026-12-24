@@ -62,37 +62,16 @@ func run(cfg settings, logger *slog.Logger) error {
 	// server is reachable is missed.
 	ctx := cancelOnSignal(logger, cfg.ShutdownTimeout)
 
-	identityDB, err := pgxpool.New(ctx, cfg.identityDatabaseURL)
+	dbs, err := openDatabases(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("invalid %s: %w", identityDatabaseURLVar, err)
+		return err
 	}
-	defer identityDB.Close()
-	userDB, err := pgxpool.New(ctx, cfg.userDatabaseURL)
-	if err != nil {
-		return fmt.Errorf("invalid %s: %w", userDatabaseURLVar, err)
-	}
-	defer userDB.Close()
-
-	ordersDB, err := pgxpool.New(ctx, cfg.ordersDatabaseURL)
-	if err != nil {
-		return fmt.Errorf("invalid %s: %w", ordersDatabaseURLVar, err)
-	}
-	defer ordersDB.Close()
+	defer dbs.close()
 
 	bus := membus.New(logger, membus.DuplicateEvery(cfg.duplicateEvery))
 	router := httpserver.NewRouter(logger)
-	if err := addIdentity(ctx, router, cfg, identityDB, bus); err != nil {
-		return fmt.Errorf("start %s: %w", identityName, err)
-	}
-	// User subscribes here, before the server listens, so it misses no
-	// registration.
-	users, err := addUser(ctx, router, cfg, userDB, bus)
-	if err != nil {
-		return fmt.Errorf("start %s: %w", userName, err)
-	}
-	// Orders subscribes here, likewise before the server listens.
-	if err := addOrders(ctx, router, cfg, ordersDB, bus, userAddresses{users: users}); err != nil {
-		return fmt.Errorf("start %s: %w", ordersName, err)
+	if err := addServices(ctx, router, cfg, dbs, bus); err != nil {
+		return err
 	}
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
@@ -107,6 +86,23 @@ func run(cfg settings, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("shutdown complete")
+	return nil
+}
+
+// addServices starts every service and adds its routes to router. Each
+// subscribes to its events here, before the server listens, so none is missed.
+func addServices(ctx context.Context, router chi.Router, cfg settings,
+	dbs databases, bus *membus.Bus) error {
+	if err := addIdentity(ctx, router, cfg, dbs.identity, bus); err != nil {
+		return fmt.Errorf("start %s: %w", identityName, err)
+	}
+	users, err := addUser(ctx, router, cfg, dbs.user, bus)
+	if err != nil {
+		return fmt.Errorf("start %s: %w", userName, err)
+	}
+	if err := addOrders(ctx, router, cfg, dbs.orders, bus, userAddresses{users: users}); err != nil {
+		return fmt.Errorf("start %s: %w", ordersName, err)
+	}
 	return nil
 }
 
