@@ -20,17 +20,14 @@ import (
 const serviceName = "all"
 
 func main() {
-	// The level starts at info and is set once the config has loaded.
-	level := new(slog.LevelVar)
-	logger := logging.New(os.Stdout, serviceName, level)
-
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("startup failed", "error", err)
+		// The configured level is unknown here, so report at the default one.
+		logging.New(os.Stdout, serviceName, slog.LevelInfo).Error("startup failed", "error", err)
 		os.Exit(1)
 	}
-	level.Set(cfg.LogLevel)
 
+	logger := logging.New(os.Stdout, serviceName, cfg.LogLevel)
 	if err := run(cfg, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
